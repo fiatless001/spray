@@ -27,6 +27,12 @@ export interface PaymentConfirmation {
   signature: string
 }
 
+export interface ConfirmedPayment {
+  quote: PaymentQuote
+  signature: string
+  confirmed_at: string
+}
+
 const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://10.0.2.2:8000'
 
 async function readResponse<T>(response: Response): Promise<T> {
@@ -101,4 +107,14 @@ export async function confirmPayment(quoteId: string, signature: string): Promis
     body: JSON.stringify({ quote_id: quoteId, signature }),
   })
   return readResponse<PaymentConfirmation>(response)
+}
+
+export async function getLatestConfirmedPayment(code: string, payerWallet: string): Promise<ConfirmedPayment | null> {
+  const response = await fetch(
+    `${API_URL}/api/parties/${encodeURIComponent(code)}/payments/latest?payer_wallet=${encodeURIComponent(
+      payerWallet,
+    )}`,
+  )
+  if (response.status === 404) return null
+  return readResponse<ConfirmedPayment>(response)
 }

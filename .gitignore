@@ -42,3 +42,5 @@ backend/*.db
 # generated native folders
 /ios
 /android
+
+__pycache__/

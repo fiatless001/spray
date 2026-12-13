@@ -563,3 +563,36 @@ async def confirm_payment(request: ConfirmPaymentRequest) -> dict[str, str]:
             (confirmed_at, request.signature),
         )
     return {"status": "confirmed", "signature": request.signature}
+
+
+@app.get("/api/parties/{code}/payments/latest")
+async def get_latest_confirmed_payment(
+    code: str,
+    payer_wallet: str = Query(..., min_length=32, max_length=44),
+) -> dict[str, Any]:
+    normalized_code = normalize_party_code(code)
+    if not is_solana_address(payer_wallet):
+        raise HTTPException(status_code=422, detail="Enter a valid guest wallet address")
+
+    with database_connection() as connection:
+        payment = connection.execute(
+            """
+            SELECT q.*, p.signature, p.confirmed_at
+            FROM payments p
+            JOIN payment_quotes q ON q.quote_id = p.quote_id
+            WHERE p.status = 'confirmed'
+                AND q.party_code = ?
+                AND q.payer_wallet = ?
+            ORDER BY p.confirmed_at DESC
+            LIMIT 1
+            """,
+            (normalized_code, payer_wallet),
+        ).fetchone()
+
+    if payment is None:
+        raise HTTPException(status_code=404, detail="No confirmed payment found for this guest and party")
+    return {
+        "quote": payment_quote_response(payment),
+        "signature": payment["signature"],
+        "confirmed_at": payment["confirmed_at"],
+    }

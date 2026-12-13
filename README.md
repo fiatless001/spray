@@ -1,6 +1,6 @@
 # Spray
 
-## Current step: devnet payments
+## Current step: post-payment spraying
 
 Spray is a native Android party app. A celebrant creates a party linked to their Solana wallet and shares its QR or
 short code. A guest joins with a display name, enters a whole-naira amount, sees a CoinGecko SOL/NGN quote, and can
@@ -36,6 +36,16 @@ mount `SPRAY_DATABASE_PATH` on persistent storage.
 
 The app and backend never use mainnet for this payment. The payment is a standard SOL transfer, not a custom program.
 The celebrant wallet must be a separate address from the guest wallet when testing.
+
+### Throw visual notes
+
+After a payment is confirmed, the guest can swipe up to throw original, fictional Spray notes or tap **Spray All**.
+These animations, sounds, and vibrations are local effects only; they never create another payment. Placeholder sound
+files live in `assets/sounds/`. Replace them with your own MP3s and update the matching asset paths in
+`src/features/party/ui/party-ui-spray-animation.tsx`.
+
+The SDK-matched audio, speech, sensors, and camera packages are installed to avoid another native rebuild for the next
+features. Hype voice, shake-to-spray, and camera QR scanning are not part of this step.
 
 This is an [Expo](https://expo.dev) development-client app template for Solana Mobile wallets. It uses
 [@solana/kit](https://www.solanakit.com/) and [@wallet-ui/react-native-kit](https://wallet-ui.dev/) to connect to a

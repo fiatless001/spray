@@ -9,12 +9,14 @@ import {
   confirmPayment,
   createPaymentQuote,
   createParty,
+  getLatestConfirmedPayment,
   getLatestParty,
   joinParty,
   type JoinedParty,
   type PaymentQuote,
   type Party,
 } from '@/features/party/data-access/party-api'
+import { PartyUiSprayAnimation } from '@/features/party/ui/party-ui-spray-animation'
 import { executePartyPayment } from '@/features/party/util/execute-party-payment'
 import { WalletUiConnectButton } from '@/features/wallet/ui/wallet-ui-connect-button'
 
@@ -58,15 +60,17 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   const [paymentQuote, setPaymentQuote] = useState<PaymentQuote | null>(null)
   const [pendingSignature, setPendingSignature] = useState<string | null>(null)
   const [paymentStatus, setPaymentStatus] = useState<'pending' | 'confirmed' | null>(null)
+  const [partyJoinSession, setPartyJoinSession] = useState(0)
   const [feedback, setFeedback] = useState<{ message: string; kind: 'error' | 'success' } | null>(null)
   const [isCreating, setIsCreating] = useState(false)
   const [isJoining, setIsJoining] = useState(false)
   const [isQuoting, setIsQuoting] = useState(false)
   const [isSendingPayment, setIsSendingPayment] = useState(false)
   const [isCheckingPayment, setIsCheckingPayment] = useState(false)
+  const walletAddress = wallet.account?.address
+  const joinedPartyCode = joinedParty?.code
 
   useEffect(() => {
-    const walletAddress = wallet.account?.address
     let active = true
 
     if (!walletAddress || joinOnly) return
@@ -88,9 +92,34 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     return () => {
       active = false
     }
-  }, [joinOnly, wallet.account?.address])
+  }, [joinOnly, walletAddress])
 
-  const walletAddress = wallet.account?.address
+  useEffect(() => {
+    if (!joinedPartyCode || !walletAddress) return
+
+    let active = true
+    void getLatestConfirmedPayment(joinedPartyCode, walletAddress)
+      .then((payment) => {
+        if (active && payment) {
+          setPaymentQuote(payment.quote)
+          setPendingSignature(payment.signature)
+          setPaymentStatus('confirmed')
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setFeedback({
+            message: error instanceof Error ? error.message : 'Could not restore the confirmed payment.',
+            kind: 'error',
+          })
+        }
+      })
+
+    return () => {
+      active = false
+    }
+  }, [joinedPartyCode, partyJoinSession, walletAddress])
+
   const party = walletAddress && hostedPartyState?.walletAddress === walletAddress ? hostedPartyState.party : null
   const isPartyLoading = Boolean(walletAddress && !joinOnly && hostedPartyState?.walletAddress !== walletAddress)
   const joinUrl = useMemo(() => (party ? Linking.createURL(`/join/${party.code}`) : ''), [party])
@@ -126,6 +155,10 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     setFeedback(null)
     try {
       const result = await joinParty(normalizedCode, normalizedName)
+      setPaymentQuote(null)
+      setPendingSignature(null)
+      setPaymentStatus(null)
+      setPartyJoinSession((current) => current + 1)
       setJoinedParty(result)
       setPartyCode(result.code)
       setDisplayName(result.display_name)
@@ -414,7 +447,15 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                 </View>
               ) : null}
               {paymentStatus === 'confirmed' ? (
-                <Text style={{ color: '#145C3A', fontWeight: '800' }}>Payment confirmed. Thank you!</Text>
+                <>
+                  <Text style={{ color: '#145C3A', fontWeight: '800' }}>Payment confirmed. Thank you!</Text>
+                  {paymentQuote ? (
+                    <PartyUiSprayAnimation
+                      key={`${partyJoinSession}:${pendingSignature ?? paymentQuote.quote_id}`}
+                      amountNgn={paymentQuote.amount_ngn}
+                    />
+                  ) : null}
+                </>
               ) : null}
             </View>
           </View>

@@ -11,7 +11,7 @@ import packageJson from '../../../package.json'
 
 export function SettingsFeatureEntry() {
   const { tintColor } = useTheme()
-  const appName = Constants.expoConfig?.name ?? 'Long Tail Alerts'
+  const appName = Constants.expoConfig?.name ?? 'Spray'
   const appVersion = packageJson.version
 
   return (

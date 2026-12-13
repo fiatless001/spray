@@ -10,7 +10,7 @@ import { ClusterProvider, useAppCluster } from '@/features/cluster/data-access/c
 import { createClusterProps } from '@/features/cluster/data-access/create-cluster-props'
 import { ShellUiThemeStatusBar } from '@/features/shell/ui/shell-ui-theme-status-bar'
 
-const identity: AppIdentity = { name: 'Long Tail Alerts', uri: 'long-tail-alerts://long-tail-alerts' }
+const identity: AppIdentity = { name: 'Spray', uri: 'spray://spray' }
 const queryClient = new QueryClient()
 const clusterConfig = createClusterProps()
 

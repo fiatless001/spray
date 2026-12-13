@@ -189,8 +189,20 @@ class PartyApiTests(unittest.TestCase):
                 "/api/payments/confirm",
                 json={"quote_id": quote["quote_id"], "signature": signature},
             )
+            latest_payment = restarted_client.get(
+                f"/api/parties/{party['code']}/payments/latest",
+                params={"payer_wallet": payer_wallet},
+            )
+            no_payment_for_other_guest = restarted_client.get(
+                f"/api/parties/{party['code']}/payments/latest",
+                params={"payer_wallet": celebrant_wallet},
+            )
         self.assertEqual(repeated_after_restart.status_code, 200)
         self.assertEqual(repeated_after_restart.json()["status"], "confirmed")
+        self.assertEqual(latest_payment.status_code, 200)
+        self.assertEqual(latest_payment.json()["quote"]["quote_id"], quote["quote_id"])
+        self.assertEqual(latest_payment.json()["signature"], signature)
+        self.assertEqual(no_payment_for_other_guest.status_code, 404)
 
         connection = sqlite3.connect(self.database_path)
         try:

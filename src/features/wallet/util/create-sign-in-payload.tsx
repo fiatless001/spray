@@ -3,7 +3,7 @@ import { Account, type SignInPayload, type SolanaClusterId } from '@wallet-ui/re
 import * as Linking from 'expo-linking'
 import { WalletSignInSession } from '@/features/wallet/util/create-sign-in-session'
 
-export const APP_DOMAIN = 'long-tail-alerts'
+export const APP_DOMAIN = 'spray'
 export const APP_URI = Linking.createURL('/')
 export const EXPIRES_AT_SECONDS = 60
 
