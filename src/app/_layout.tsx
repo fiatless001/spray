@@ -36,7 +36,7 @@ function AppTabs() {
           tabBarIcon: ({ color, focused, size }) => (
             <Ionicons color={color as string} name={focused ? 'wallet' : 'wallet-outline'} size={size} />
           ),
-          title: 'Alerts',
+          title: 'Spray',
         }}
       />
       <Tabs.Screen

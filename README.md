@@ -1,26 +1,26 @@
-# long-tail-alerts
+# Spray
 
-## Hackathon MVP
+## Current step: parties
 
-Long Tail Alerts is a native Android app that:
+Spray is a native Android party app. This step lets a celebrant:
 
-- uses Mobile Wallet Adapter from the Solana Mobile wallet template;
-- proxies CoinGecko market data through a small backend so the API key stays out of the APK;
-- creates above/below USD price alerts and delivers local notifications;
-- opens Jupiter for a one-tap SOL/USDC swap.
+- connect their Solana wallet and create a party linked to its address;
+- share a short party code or QR with guests;
+- let guests enter a display name and join with the code, or scan the QR.
 
-### Run the CoinGecko proxy
+Payments are not part of this step. Party and guest records are stored in SQLite. Set
+`SPRAY_DATABASE_PATH` to a persistent mounted file path when hosting the backend, so records survive restarts.
+
+### Run the backend
 
 ```bash
 cd backend
 python -m pip install -r requirements.txt
-copy ..\.env.example ..\.env
-# Set COINGECKO_API_KEY in the server environment.
 python -m uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
-For an Android emulator, `EXPO_PUBLIC_API_URL` in `.env.local` should be `http://10.0.2.2:8000`.
-
+For an Android emulator, set `EXPO_PUBLIC_API_URL=http://10.0.2.2:8000`. For a hosted backend, set it to the
+backend's HTTPS URL before building the app. Keep `COINGECKO_API_KEY` on the backend only.
 
 This is an [Expo](https://expo.dev) development-client app template for Solana Mobile wallets. It uses
 [@solana/kit](https://www.solanakit.com/) and [@wallet-ui/react-native-kit](https://wallet-ui.dev/) to connect to a

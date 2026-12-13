@@ -55,6 +55,7 @@
     "expo-task-manager": "^58.0.15",
     "heroui-native": "^1.0.3",
     "nanostores": "^1.2.0",
+    "qrcode-generator": "2.0.4",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.0",
