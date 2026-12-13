@@ -1,26 +1,41 @@
 # Spray
 
-## Current step: parties
+## Current step: devnet payments
 
-Spray is a native Android party app. This step lets a celebrant:
+Spray is a native Android party app. A celebrant creates a party linked to their Solana wallet and shares its QR or
+short code. A guest joins with a display name, enters a whole-naira amount, sees a CoinGecko SOL/NGN quote, and can
+approve one SOL transfer to the celebrant through Mobile Wallet Adapter. The backend checks the confirmed transaction
+on Solana devnet before marking it paid.
 
-- connect their Solana wallet and create a party linked to its address;
-- share a short party code or QR with guests;
-- let guests enter a display name and join with the code, or scan the QR.
-
-Payments are not part of this step. Party and guest records are stored in SQLite. Set
-`SPRAY_DATABASE_PATH` to a persistent mounted file path when hosting the backend, so records survive restarts.
+The backend stores parties, quotes, and confirmed payments in SQLite. The transaction signature and quote each have a
+database uniqueness rule, so retrying confirmation cannot count a payment twice. Set `SPRAY_DATABASE_PATH` to a
+persistent mounted file path when hosting the backend, so records survive restarts.
 
 ### Run the backend
 
 ```bash
 cd backend
 python -m pip install -r requirements.txt
-python -m uvicorn main:app --host 0.0.0.0 --port 8000
+python -m uvicorn main:app --host 0.0.0.0 --port 8000 --env-file .env
 ```
 
-For an Android emulator, set `EXPO_PUBLIC_API_URL=http://10.0.2.2:8000`. For a hosted backend, set it to the
-backend's HTTPS URL before building the app. Keep `COINGECKO_API_KEY` on the backend only.
+Keep `COINGECKO_API_KEY` and `COINGECKO_HOST` in `backend/.env`; never place the key in the mobile app or Git. The
+CoinGecko Analyst key is sent to the Pro API from the backend. For an Android emulator, the app defaults to
+`http://10.0.2.2:8000`. For a hosted backend, set `EXPO_PUBLIC_API_URL` to its HTTPS URL before building the app and
+mount `SPRAY_DATABASE_PATH` on persistent storage.
+
+### Test a payment on devnet
+
+1. Start the backend with the `.env` file and start the Expo development client.
+2. Connect the celebrant wallet, create a party, and share its code.
+3. Connect the guest wallet, switch the app to Devnet, and join the party with a display name.
+4. Fund only the guest wallet with devnet SOL from a Solana devnet faucet.
+5. Enter a naira amount, review the live quote and recipient, then approve the single transfer in the wallet.
+6. Wait for the backend to confirm the transaction. If confirmation is delayed, use **Check payment again**; do not
+   send another transfer.
+
+The app and backend never use mainnet for this payment. The payment is a standard SOL transfer, not a custom program.
+The celebrant wallet must be a separate address from the guest wallet when testing.
 
 This is an [Expo](https://expo.dev) development-client app template for Solana Mobile wallets. It uses
 [@solana/kit](https://www.solanakit.com/) and [@wallet-ui/react-native-kit](https://wallet-ui.dev/) to connect to a

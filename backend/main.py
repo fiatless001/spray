@@ -2,8 +2,9 @@ import os
 import secrets
 import sqlite3
 from contextlib import asynccontextmanager, contextmanager
-from datetime import datetime, timezone
-from typing import AsyncIterator, Iterator
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation, ROUND_CEILING
+from typing import Any, AsyncIterator, Iterator
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query
@@ -13,6 +14,10 @@ from pydantic import BaseModel, Field
 PARTY_CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 PARTY_CODE_LENGTH = 6
 SOLANA_ADDRESS_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+SOLANA_DEVNET_RPC_URL = "https://api.devnet.solana.com"
+LAMPORTS_PER_SOL = Decimal(1_000_000_000)
+MAX_SQLITE_INTEGER = 2**63 - 1
+QUOTE_LIFETIME = timedelta(minutes=5)
 
 
 def database_path() -> str:
@@ -58,6 +63,24 @@ def initialize_database() -> None:
                 display_name TEXT NOT NULL,
                 joined_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS payment_quotes (
+                quote_id TEXT PRIMARY KEY,
+                party_code TEXT NOT NULL REFERENCES parties(code),
+                display_name TEXT NOT NULL,
+                payer_wallet TEXT NOT NULL,
+                celebrant_wallet TEXT NOT NULL,
+                amount_ngn INTEGER NOT NULL,
+                rate_ngn_per_sol TEXT NOT NULL,
+                amount_lamports INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS payments (
+                signature TEXT PRIMARY KEY,
+                quote_id TEXT NOT NULL UNIQUE REFERENCES payment_quotes(quote_id),
+                status TEXT NOT NULL CHECK (status IN ('pending', 'confirmed', 'rejected')),
+                confirmed_at TEXT
+            );
             """
         )
 
@@ -88,11 +111,22 @@ class JoinPartyRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=40)
 
 
+class CreatePaymentQuoteRequest(BaseModel):
+    display_name: str = Field(min_length=1, max_length=40)
+    payer_wallet: str = Field(min_length=32, max_length=44)
+    amount_ngn: int = Field(gt=0, le=9_007_199_254_740_991)
+
+
+class ConfirmPaymentRequest(BaseModel):
+    quote_id: str = Field(min_length=1, max_length=64)
+    signature: str = Field(min_length=64, max_length=88)
+
+
 def coingecko_headers() -> dict[str, str]:
     if not COINGECKO_API_KEY:
         return {}
     return {
-        "x-cg-demo-api-key": COINGECKO_API_KEY,
+        "x-cg-pro-api-key": COINGECKO_API_KEY,
     }
 
 
@@ -114,6 +148,40 @@ def normalize_party_code(code: str) -> str:
     if len(normalized) != PARTY_CODE_LENGTH or any(character not in PARTY_CODE_ALPHABET for character in normalized):
         raise HTTPException(status_code=404, detail="Party not found")
     return normalized
+
+
+def decode_base58(value: str) -> bytes:
+    decoded_value = 0
+    for character in value:
+        if character not in SOLANA_ADDRESS_ALPHABET:
+            raise ValueError("Invalid base58 value")
+        decoded_value = decoded_value * 58 + SOLANA_ADDRESS_ALPHABET.index(character)
+
+    leading_zero_bytes = len(value) - len(value.lstrip("1"))
+    decoded_bytes = (decoded_value.bit_length() + 7) // 8
+    return bytes(leading_zero_bytes) + decoded_value.to_bytes(decoded_bytes, "big")
+
+
+def is_solana_signature(value: str) -> bool:
+    try:
+        return len(decode_base58(value)) == 64
+    except ValueError:
+        return False
+
+
+def payment_quote_response(row: sqlite3.Row) -> dict[str, str | int]:
+    return {
+        "quote_id": row["quote_id"],
+        "party_code": row["party_code"],
+        "display_name": row["display_name"],
+        "payer_wallet": row["payer_wallet"],
+        "celebrant_wallet": row["celebrant_wallet"],
+        "amount_ngn": row["amount_ngn"],
+        "rate_ngn_per_sol": row["rate_ngn_per_sol"],
+        "amount_lamports": str(row["amount_lamports"]),
+        "sol_amount": f"{Decimal(row['amount_lamports']) / LAMPORTS_PER_SOL:.9f}",
+        "expires_at": row["expires_at"],
+    }
 
 
 def party_response(row: sqlite3.Row) -> dict[str, str]:
@@ -237,3 +305,261 @@ async def coin_markets(
     if response.status_code >= 400:
         raise HTTPException(status_code=502, detail="CoinGecko returned an upstream error")
     return response.json()
+
+
+async def get_sol_ngn_rate() -> Decimal:
+    url = f"{COINGECKO_HOST}/api/v3/simple/price"
+    params = {"ids": "solana", "vs_currencies": "ngn", "include_last_updated_at": "true"}
+
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.get(url, params=params, headers=coingecko_headers())
+    except httpx.HTTPError as error:
+        raise HTTPException(status_code=502, detail="CoinGecko request failed") from error
+
+    if response.status_code >= 400:
+        raise HTTPException(status_code=502, detail="CoinGecko returned an upstream error")
+
+    try:
+        rate = Decimal(str(response.json()["solana"]["ngn"]))
+    except (KeyError, TypeError, InvalidOperation, ValueError) as error:
+        raise HTTPException(status_code=502, detail="CoinGecko returned an invalid SOL/NGN rate") from error
+
+    if not rate.is_finite() or rate <= 0:
+        raise HTTPException(status_code=502, detail="CoinGecko returned an invalid SOL/NGN rate")
+    return rate
+
+
+async def solana_devnet_rpc(method: str, params: list[Any]) -> Any:
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.post(
+                SOLANA_DEVNET_RPC_URL,
+                json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
+            )
+    except httpx.HTTPError as error:
+        raise HTTPException(status_code=502, detail="Solana devnet request failed") from error
+
+    if response.status_code >= 400:
+        raise HTTPException(status_code=502, detail="Solana devnet returned an upstream error")
+
+    try:
+        payload = response.json()
+    except ValueError as error:
+        raise HTTPException(status_code=502, detail="Solana devnet returned an invalid response") from error
+
+    if "error" in payload:
+        raise HTTPException(status_code=502, detail="Solana devnet could not verify the transaction")
+    return payload.get("result")
+
+
+async def get_devnet_signature_status(signature: str) -> dict[str, Any] | None:
+    result = await solana_devnet_rpc("getSignatureStatuses", [[signature], {"searchTransactionHistory": True}])
+    if not isinstance(result, dict):
+        raise HTTPException(status_code=502, detail="Solana devnet returned an invalid signature status")
+    statuses = result.get("value")
+    if not isinstance(statuses, list) or not statuses:
+        raise HTTPException(status_code=502, detail="Solana devnet returned an invalid signature status")
+    status = statuses[0]
+    return status if isinstance(status, dict) else None
+
+
+async def get_devnet_transaction(signature: str) -> dict[str, Any] | None:
+    result = await solana_devnet_rpc(
+        "getTransaction",
+        [signature, {"commitment": "confirmed", "encoding": "jsonParsed", "maxSupportedTransactionVersion": 0}],
+    )
+    return result if isinstance(result, dict) else None
+
+
+def transaction_has_expected_transfer(
+    transaction: dict[str, Any],
+    signature: str,
+    payer_wallet: str,
+    celebrant_wallet: str,
+    amount_lamports: int,
+) -> bool:
+    transaction_data = transaction.get("transaction")
+    if not isinstance(transaction_data, dict):
+        return False
+
+    signatures = transaction_data.get("signatures")
+    message = transaction_data.get("message")
+    if not isinstance(signatures, list) or not signatures or signatures[0] != signature or not isinstance(message, dict):
+        return False
+
+    account_keys = message.get("accountKeys")
+    if not isinstance(account_keys, list):
+        return False
+    payer_is_signer = any(
+        (account.get("pubkey") if isinstance(account, dict) else account) == payer_wallet
+        and (not isinstance(account, dict) or account.get("signer") is True)
+        for account in account_keys
+    )
+    if not payer_is_signer:
+        return False
+
+    meta = transaction.get("meta")
+    if not isinstance(meta, dict) or meta.get("err") is not None:
+        return False
+
+    transfer_instructions: list[dict[str, Any]] = []
+    instruction_groups = [message.get("instructions", [])]
+    inner_instructions = meta.get("innerInstructions", [])
+    if isinstance(inner_instructions, list):
+        instruction_groups.extend(
+            group.get("instructions", [])
+            for group in inner_instructions
+            if isinstance(group, dict) and isinstance(group.get("instructions"), list)
+        )
+
+    for group in instruction_groups:
+        if not isinstance(group, list):
+            return False
+        for instruction in group:
+            if not isinstance(instruction, dict):
+                return False
+            if instruction.get("program") == "system":
+                parsed = instruction.get("parsed")
+                if not isinstance(parsed, dict) or parsed.get("type") != "transfer":
+                    return False
+                info = parsed.get("info")
+                if not isinstance(info, dict):
+                    return False
+                transfer_instructions.append(info)
+
+    return (
+        len(transfer_instructions) == 1
+        and transfer_instructions[0].get("source") == payer_wallet
+        and transfer_instructions[0].get("destination") == celebrant_wallet
+        and transfer_instructions[0].get("lamports") == amount_lamports
+    )
+
+
+@app.post("/api/parties/{code}/payment-quotes", status_code=201)
+async def create_payment_quote(code: str, request: CreatePaymentQuoteRequest) -> dict[str, str | int]:
+    normalized_code = normalize_party_code(code)
+    if not is_solana_address(request.payer_wallet):
+        raise HTTPException(status_code=422, detail="Enter a valid guest wallet address")
+
+    display_name = request.display_name.strip()
+    if not display_name:
+        raise HTTPException(status_code=422, detail="Enter a display name")
+
+    with database_connection() as connection:
+        party = connection.execute(
+            "SELECT celebrant_wallet FROM parties WHERE code = ?",
+            (normalized_code,),
+        ).fetchone()
+    if party is None:
+        raise HTTPException(status_code=404, detail="Party not found")
+
+    rate = await get_sol_ngn_rate()
+    amount_lamports = int(
+        ((Decimal(request.amount_ngn) / rate) * LAMPORTS_PER_SOL).to_integral_value(rounding=ROUND_CEILING)
+    )
+    if amount_lamports <= 0 or amount_lamports > MAX_SQLITE_INTEGER:
+        raise HTTPException(status_code=422, detail="That amount is too large to quote")
+
+    now = datetime.now(timezone.utc)
+    created_at = now.isoformat(timespec="seconds").replace("+00:00", "Z")
+    expires_at = (now + QUOTE_LIFETIME).isoformat(timespec="seconds").replace("+00:00", "Z")
+    quote_id = secrets.token_urlsafe(18)
+    with database_connection() as connection:
+        connection.execute(
+            """
+            INSERT INTO payment_quotes (
+                quote_id, party_code, display_name, payer_wallet, celebrant_wallet,
+                amount_ngn, rate_ngn_per_sol, amount_lamports, created_at, expires_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                quote_id,
+                normalized_code,
+                display_name,
+                request.payer_wallet,
+                party["celebrant_wallet"],
+                request.amount_ngn,
+                str(rate),
+                amount_lamports,
+                created_at,
+                expires_at,
+            ),
+        )
+        quote = connection.execute("SELECT * FROM payment_quotes WHERE quote_id = ?", (quote_id,)).fetchone()
+
+    return payment_quote_response(quote)
+
+
+@app.post("/api/payments/confirm")
+async def confirm_payment(request: ConfirmPaymentRequest) -> dict[str, str]:
+    if not is_solana_signature(request.signature):
+        raise HTTPException(status_code=422, detail="Enter a valid Solana transaction signature")
+
+    with database_connection() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        quote = connection.execute(
+            "SELECT * FROM payment_quotes WHERE quote_id = ?",
+            (request.quote_id,),
+        ).fetchone()
+        if quote is None:
+            raise HTTPException(status_code=404, detail="Payment quote not found")
+
+        payment = connection.execute(
+            "SELECT signature, status FROM payments WHERE quote_id = ?",
+            (request.quote_id,),
+        ).fetchone()
+        if payment is not None and payment["signature"] != request.signature:
+            raise HTTPException(status_code=409, detail="This quote already has a different transaction")
+
+        payment_for_signature = connection.execute(
+            "SELECT quote_id, status FROM payments WHERE signature = ?",
+            (request.signature,),
+        ).fetchone()
+        if payment_for_signature is not None and payment_for_signature["quote_id"] != request.quote_id:
+            raise HTTPException(status_code=409, detail="This transaction has already been submitted")
+
+        if payment is None:
+            connection.execute(
+                "INSERT INTO payments (signature, quote_id, status) VALUES (?, ?, 'pending')",
+                (request.signature, request.quote_id),
+            )
+        elif payment["status"] == "confirmed":
+            return {"status": "confirmed", "signature": request.signature}
+        elif payment["status"] == "rejected":
+            raise HTTPException(status_code=422, detail="This transaction was rejected; request a new quote")
+
+    status = await get_devnet_signature_status(request.signature)
+    if status is None:
+        return {"status": "pending", "signature": request.signature}
+    if status.get("err") is not None:
+        with database_connection() as connection:
+            connection.execute("UPDATE payments SET status = 'rejected' WHERE signature = ?", (request.signature,))
+        raise HTTPException(status_code=422, detail="The Solana transaction failed")
+    if status.get("confirmationStatus") not in {"confirmed", "finalized"}:
+        return {"status": "pending", "signature": request.signature}
+
+    transaction = await get_devnet_transaction(request.signature)
+    if transaction is None:
+        return {"status": "pending", "signature": request.signature}
+    if not transaction_has_expected_transfer(
+        transaction,
+        request.signature,
+        quote["payer_wallet"],
+        quote["celebrant_wallet"],
+        quote["amount_lamports"],
+    ):
+        with database_connection() as connection:
+            connection.execute("UPDATE payments SET status = 'rejected' WHERE signature = ?", (request.signature,))
+        raise HTTPException(
+            status_code=422,
+            detail="The confirmed transaction does not match this party, guest, and quoted amount",
+        )
+
+    confirmed_at = utc_timestamp()
+    with database_connection() as connection:
+        connection.execute(
+            "UPDATE payments SET status = 'confirmed', confirmed_at = ? WHERE signature = ?",
+            (confirmed_at, request.signature),
+        )
+    return {"status": "confirmed", "signature": request.signature}

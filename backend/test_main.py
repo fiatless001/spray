@@ -3,10 +3,24 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from decimal import Decimal
+from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
+import main
 from main import app
+
+
+def encode_base58(value: bytes) -> str:
+    alphabet = main.SOLANA_ADDRESS_ALPHABET
+    number = int.from_bytes(value, "big")
+    encoded = ""
+    while number:
+        number, remainder = divmod(number, 58)
+        encoded = alphabet[remainder] + encoded
+    leading_zero_bytes = len(value) - len(value.lstrip(b"\0"))
+    return "1" * leading_zero_bytes + (encoded or ("" if leading_zero_bytes else "1"))
 
 
 class PartyApiTests(unittest.TestCase):
@@ -81,6 +95,221 @@ class PartyApiTests(unittest.TestCase):
                 json={"display_name": "   "},
             )
         self.assertEqual(joined.status_code, 422)
+
+    def test_coingecko_uses_the_pro_api_key_header(self) -> None:
+        with patch("main.COINGECKO_API_KEY", "test-key"):
+            self.assertEqual(main.coingecko_headers(), {"x-cg-pro-api-key": "test-key"})
+
+    def test_quote_uses_ngn_rate_and_rounds_up_to_lamports(self) -> None:
+        celebrant_wallet = encode_base58(bytes(range(1, 33)))
+        payer_wallet = encode_base58(bytes(range(33, 65)))
+        with TestClient(app) as client:
+            party = client.post("/api/parties", json={"celebrant_wallet": celebrant_wallet}).json()
+            with patch("main.get_sol_ngn_rate", new_callable=AsyncMock, return_value=Decimal("3")):
+                response = client.post(
+                    f"/api/parties/{party['code']}/payment-quotes",
+                    json={"display_name": " Ada ", "payer_wallet": payer_wallet, "amount_ngn": 1},
+                )
+
+        self.assertEqual(response.status_code, 201)
+        quote = response.json()
+        self.assertEqual(quote["amount_lamports"], "333333334")
+        self.assertEqual(quote["sol_amount"], "0.333333334")
+        self.assertEqual(quote["rate_ngn_per_sol"], "3")
+        self.assertEqual(quote["display_name"], "Ada")
+        self.assertEqual(quote["payer_wallet"], payer_wallet)
+        self.assertEqual(quote["celebrant_wallet"], celebrant_wallet)
+
+    def test_quote_requires_existing_party_and_valid_wallet(self) -> None:
+        payer_wallet = encode_base58(bytes(range(33, 65)))
+        with TestClient(app) as client:
+            missing_party = client.post(
+                "/api/parties/234567/payment-quotes",
+                json={
+                    "display_name": "Ada",
+                    "payer_wallet": payer_wallet,
+                    "amount_ngn": 1000,
+                },
+            )
+            party = client.post(
+                "/api/parties",
+                json={"celebrant_wallet": encode_base58(bytes(range(1, 33)))},
+            ).json()
+            invalid_wallet = client.post(
+                f"/api/parties/{party['code']}/payment-quotes",
+                json={"display_name": "Ada", "payer_wallet": "not-a-wallet", "amount_ngn": 1000},
+            )
+        self.assertEqual(missing_party.status_code, 404)
+        self.assertEqual(invalid_wallet.status_code, 422)
+
+    def test_payment_confirmation_is_idempotent_and_survives_restart(self) -> None:
+        celebrant_wallet = encode_base58(bytes(range(1, 33)))
+        payer_wallet = encode_base58(bytes(range(33, 65)))
+        signature = "1" * 64
+
+        with TestClient(app) as client:
+            party = client.post("/api/parties", json={"celebrant_wallet": celebrant_wallet}).json()
+            with patch("main.get_sol_ngn_rate", new_callable=AsyncMock, return_value=Decimal("2000000")):
+                quote = client.post(
+                    f"/api/parties/{party['code']}/payment-quotes",
+                    json={"display_name": "Ada", "payer_wallet": payer_wallet, "amount_ngn": 5000},
+                ).json()
+                another_quote = client.post(
+                    f"/api/parties/{party['code']}/payment-quotes",
+                    json={"display_name": "Ada", "payer_wallet": payer_wallet, "amount_ngn": 5000},
+                ).json()
+
+            transaction = self.make_transaction(quote, signature, payer_wallet, celebrant_wallet, 2_500_000)
+            with (
+                patch(
+                    "main.get_devnet_signature_status",
+                    new_callable=AsyncMock,
+                    return_value={"confirmationStatus": "confirmed", "err": None},
+                ),
+                patch("main.get_devnet_transaction", new_callable=AsyncMock, return_value=transaction),
+            ):
+                first = client.post("/api/payments/confirm", json={"quote_id": quote["quote_id"], "signature": signature})
+                repeated = client.post(
+                    "/api/payments/confirm",
+                    json={"quote_id": quote["quote_id"], "signature": signature},
+                )
+                reused_signature = client.post(
+                    "/api/payments/confirm",
+                    json={"quote_id": another_quote["quote_id"], "signature": signature},
+                )
+
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual(first.json()["status"], "confirmed")
+            self.assertEqual(repeated.status_code, 200)
+            self.assertEqual(repeated.json()["status"], "confirmed")
+            self.assertEqual(reused_signature.status_code, 409)
+
+        with TestClient(app) as restarted_client:
+            repeated_after_restart = restarted_client.post(
+                "/api/payments/confirm",
+                json={"quote_id": quote["quote_id"], "signature": signature},
+            )
+        self.assertEqual(repeated_after_restart.status_code, 200)
+        self.assertEqual(repeated_after_restart.json()["status"], "confirmed")
+
+        connection = sqlite3.connect(self.database_path)
+        try:
+            payment_count = connection.execute(
+                "SELECT COUNT(*) FROM payments WHERE status = 'confirmed'",
+            ).fetchone()[0]
+        finally:
+            connection.close()
+        self.assertEqual(payment_count, 1)
+
+    def test_payment_confirmation_retries_a_pending_signature(self) -> None:
+        celebrant_wallet = encode_base58(bytes(range(1, 33)))
+        payer_wallet = encode_base58(bytes(range(33, 65)))
+        signature = "1" * 64
+
+        with TestClient(app) as client:
+            party = client.post("/api/parties", json={"celebrant_wallet": celebrant_wallet}).json()
+            with patch("main.get_sol_ngn_rate", new_callable=AsyncMock, return_value=Decimal("2000000")):
+                quote = client.post(
+                    f"/api/parties/{party['code']}/payment-quotes",
+                    json={"display_name": "Ada", "payer_wallet": payer_wallet, "amount_ngn": 5000},
+                ).json()
+
+            transaction = self.make_transaction(quote, signature, payer_wallet, celebrant_wallet, 2_500_000)
+            with (
+                patch(
+                    "main.get_devnet_signature_status",
+                    new_callable=AsyncMock,
+                    side_effect=[
+                        None,
+                        {"confirmationStatus": "confirmed", "err": None},
+                    ],
+                ),
+                patch("main.get_devnet_transaction", new_callable=AsyncMock, return_value=transaction),
+            ):
+                pending = client.post(
+                    "/api/payments/confirm",
+                    json={"quote_id": quote["quote_id"], "signature": signature},
+                )
+                confirmed = client.post(
+                    "/api/payments/confirm",
+                    json={"quote_id": quote["quote_id"], "signature": signature},
+                )
+
+        self.assertEqual(pending.status_code, 200)
+        self.assertEqual(pending.json()["status"], "pending")
+        self.assertEqual(confirmed.json()["status"], "confirmed")
+
+    def test_rejects_wrong_recipient_amount_and_unsigned_payer(self) -> None:
+        celebrant_wallet = encode_base58(bytes(range(1, 33)))
+        payer_wallet = encode_base58(bytes(range(33, 65)))
+        other_wallet = encode_base58(bytes(range(65, 97)))
+
+        for signature, destination, amount, signer in (
+            ("1" * 64, other_wallet, 2_500_000, True),
+            ("1" * 63 + "2", celebrant_wallet, 2_500_001, True),
+            ("1" * 63 + "3", celebrant_wallet, 2_500_000, False),
+        ):
+            with self.subTest(destination=destination, amount=amount, signer=signer):
+                with TestClient(app) as client:
+                    party = client.post("/api/parties", json={"celebrant_wallet": celebrant_wallet}).json()
+                    with patch("main.get_sol_ngn_rate", new_callable=AsyncMock, return_value=Decimal("2000000")):
+                        quote = client.post(
+                            f"/api/parties/{party['code']}/payment-quotes",
+                            json={"display_name": "Ada", "payer_wallet": payer_wallet, "amount_ngn": 5000},
+                        ).json()
+
+                    transaction = self.make_transaction(
+                        quote, signature, payer_wallet, destination, amount, payer_is_signer=signer
+                    )
+                    with (
+                        patch(
+                            "main.get_devnet_signature_status",
+                            new_callable=AsyncMock,
+                            return_value={"confirmationStatus": "confirmed", "err": None},
+                        ),
+                        patch("main.get_devnet_transaction", new_callable=AsyncMock, return_value=transaction),
+                    ):
+                        response = client.post(
+                            "/api/payments/confirm",
+                            json={"quote_id": quote["quote_id"], "signature": signature},
+                        )
+                self.assertEqual(response.status_code, 422)
+
+    @staticmethod
+    def make_transaction(
+        quote: dict[str, str | int],
+        signature: str,
+        payer_wallet: str,
+        destination: str,
+        amount: int,
+        payer_is_signer: bool = True,
+    ) -> dict:
+        return {
+            "transaction": {
+                "signatures": [signature],
+                "message": {
+                    "accountKeys": [
+                        {"pubkey": payer_wallet, "signer": payer_is_signer},
+                        {"pubkey": destination, "signer": False},
+                    ],
+                    "instructions": [
+                        {
+                            "program": "system",
+                            "parsed": {
+                                "type": "transfer",
+                                "info": {
+                                    "source": payer_wallet,
+                                    "destination": destination,
+                                    "lamports": amount,
+                                },
+                            },
+                        }
+                    ],
+                },
+            },
+            "meta": {"err": None, "innerInstructions": []},
+            "slot": 1,
+        }
 
 
 if __name__ == "__main__":

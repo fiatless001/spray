@@ -9,6 +9,24 @@ export interface JoinedParty extends Party {
   joined_at: string
 }
 
+export interface PaymentQuote {
+  quote_id: string
+  party_code: string
+  display_name: string
+  payer_wallet: string
+  celebrant_wallet: string
+  amount_ngn: number
+  rate_ngn_per_sol: string
+  amount_lamports: string
+  sol_amount: string
+  expires_at: string
+}
+
+export interface PaymentConfirmation {
+  status: 'pending' | 'confirmed'
+  signature: string
+}
+
 const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://10.0.2.2:8000'
 
 async function readResponse<T>(response: Response): Promise<T> {
@@ -50,4 +68,37 @@ export async function joinParty(code: string, displayName: string): Promise<Join
     body: JSON.stringify({ display_name: displayName }),
   })
   return readResponse<JoinedParty>(response)
+}
+
+export async function createPaymentQuote(
+  code: string,
+  {
+    displayName,
+    payerWallet,
+    amountNgn,
+  }: {
+    displayName: string
+    payerWallet: string
+    amountNgn: number
+  },
+): Promise<PaymentQuote> {
+  const response = await fetch(`${API_URL}/api/parties/${encodeURIComponent(code)}/payment-quotes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      display_name: displayName,
+      payer_wallet: payerWallet,
+      amount_ngn: amountNgn,
+    }),
+  })
+  return readResponse<PaymentQuote>(response)
+}
+
+export async function confirmPayment(quoteId: string, signature: string): Promise<PaymentConfirmation> {
+  const response = await fetch(`${API_URL}/api/payments/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ quote_id: quoteId, signature }),
+  })
+  return readResponse<PaymentConfirmation>(response)
 }

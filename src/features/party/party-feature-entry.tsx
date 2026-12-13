@@ -3,14 +3,19 @@ import * as Linking from 'expo-linking'
 import { useEffect, useMemo, useState } from 'react'
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 
+import { useAppCluster } from '@/features/cluster/data-access/cluster-provider'
 import { PartyUiQrCode } from '@/features/party/ui/party-ui-qr-code'
 import {
+  confirmPayment,
+  createPaymentQuote,
   createParty,
   getLatestParty,
   joinParty,
   type JoinedParty,
+  type PaymentQuote,
   type Party,
 } from '@/features/party/data-access/party-api'
+import { executePartyPayment } from '@/features/party/util/execute-party-payment'
 import { WalletUiConnectButton } from '@/features/wallet/ui/wallet-ui-connect-button'
 
 const panelStyle = {
@@ -44,13 +49,21 @@ function shortAddress(address: string) {
 
 export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCode?: string; joinOnly?: boolean }) {
   const wallet = useMobileWallet()
+  const { client, cluster } = useAppCluster()
   const [hostedPartyState, setHostedPartyState] = useState<{ walletAddress: string; party: Party | null } | null>(null)
   const [joinedParty, setJoinedParty] = useState<JoinedParty | null>(null)
   const [partyCode, setPartyCode] = useState(initialCode ?? '')
   const [displayName, setDisplayName] = useState('')
+  const [amountNaira, setAmountNaira] = useState('')
+  const [paymentQuote, setPaymentQuote] = useState<PaymentQuote | null>(null)
+  const [pendingSignature, setPendingSignature] = useState<string | null>(null)
+  const [paymentStatus, setPaymentStatus] = useState<'pending' | 'confirmed' | null>(null)
   const [feedback, setFeedback] = useState<{ message: string; kind: 'error' | 'success' } | null>(null)
   const [isCreating, setIsCreating] = useState(false)
   const [isJoining, setIsJoining] = useState(false)
+  const [isQuoting, setIsQuoting] = useState(false)
+  const [isSendingPayment, setIsSendingPayment] = useState(false)
+  const [isCheckingPayment, setIsCheckingPayment] = useState(false)
 
   useEffect(() => {
     const walletAddress = wallet.account?.address
@@ -127,6 +140,109 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     }
   }
 
+  async function handleCreateQuote() {
+    const amount = Number(amountNaira)
+    if (!joinedParty || !wallet.account || isQuoting || pendingSignature || paymentStatus === 'confirmed') return
+    if (cluster.id !== 'solana:devnet') {
+      setFeedback({ message: 'Select Solana Devnet before requesting a payment quote.', kind: 'error' })
+      return
+    }
+    if (!/^\d+$/.test(amountNaira) || !Number.isSafeInteger(amount) || amount <= 0) {
+      setFeedback({ message: 'Enter a whole naira amount greater than zero.', kind: 'error' })
+      return
+    }
+
+    setIsQuoting(true)
+    setFeedback(null)
+    setPaymentQuote(null)
+    try {
+      const quote = await createPaymentQuote(joinedParty.code, {
+        displayName: joinedParty.display_name,
+        payerWallet: wallet.account.address,
+        amountNgn: amount,
+      })
+      setPaymentQuote(quote)
+    } catch (error) {
+      setFeedback({
+        message: error instanceof Error ? error.message : 'Could not get a payment quote.',
+        kind: 'error',
+      })
+    } finally {
+      setIsQuoting(false)
+    }
+  }
+
+  async function handleCheckPayment(signature: string) {
+    if (!paymentQuote || isCheckingPayment) return
+
+    setIsCheckingPayment(true)
+    setFeedback(null)
+    try {
+      const confirmation = await confirmPayment(paymentQuote.quote_id, signature)
+      if (confirmation.status === 'confirmed') {
+        setPaymentStatus('confirmed')
+        setFeedback({ message: 'Payment confirmed on Solana devnet.', kind: 'success' })
+      } else {
+        setPaymentStatus('pending')
+        setFeedback({
+          message: 'The transaction is still confirming. Check again in a moment; do not send another payment.',
+          kind: 'success',
+        })
+      }
+    } catch (error) {
+      setPaymentStatus('pending')
+      setFeedback({
+        message: `Could not confirm the transaction yet. Check again here; do not send another payment. ${
+          error instanceof Error ? error.message : ''
+        }`,
+        kind: 'error',
+      })
+    } finally {
+      setIsCheckingPayment(false)
+    }
+  }
+
+  async function handleSendPayment() {
+    if (!joinedParty || !wallet.account || !paymentQuote || isSendingPayment || pendingSignature) return
+    if (cluster.id !== 'solana:devnet') {
+      setFeedback({ message: 'Select Solana Devnet before sending this payment.', kind: 'error' })
+      return
+    }
+    if (paymentQuote.payer_wallet !== wallet.account.address) {
+      setFeedback({ message: 'Reconnect the guest wallet used to request this quote.', kind: 'error' })
+      return
+    }
+    if (Date.parse(paymentQuote.expires_at) <= Date.now()) {
+      setPaymentQuote(null)
+      setFeedback({ message: 'This quote expired. Request a fresh quote before paying.', kind: 'error' })
+      return
+    }
+
+    setIsSendingPayment(true)
+    setFeedback(null)
+    try {
+      const signature = await executePartyPayment({
+        account: wallet.account,
+        amountLamports: paymentQuote.amount_lamports,
+        celebrantWallet: paymentQuote.celebrant_wallet,
+        client,
+        getTransactionSigner: wallet.getTransactionSigner,
+      })
+      setPendingSignature(signature)
+      setPaymentStatus('pending')
+      await handleCheckPayment(signature)
+    } catch (error) {
+      setFeedback({
+        message: `${
+          error instanceof Error ? error.message : 'The wallet could not send the payment.'
+        } Check wallet activity before trying again.`,
+        kind: 'error',
+      })
+    } finally {
+      setIsSendingPayment(false)
+    }
+  }
+
   return (
     <ScrollView contentContainerStyle={{ backgroundColor: '#F4F7F4', gap: 16, padding: 18 }}>
       {!joinOnly ? (
@@ -184,6 +300,123 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
             <Text style={{ color: '#12241C' }}>Welcome, {joinedParty.display_name}.</Text>
             <Text style={{ color: '#617067' }}>Party code: {joinedParty.code}</Text>
             <Text style={{ color: '#617067' }}>Celebrant wallet: {shortAddress(joinedParty.celebrant_wallet)}</Text>
+            <View style={{ borderColor: '#DDE5DF', borderTopWidth: 1, gap: 12, marginTop: 8, paddingTop: 14 }}>
+              <Text style={{ color: '#12241C', fontSize: 20, fontWeight: '800' }}>Spray money</Text>
+              <Text style={{ color: '#617067' }}>
+                Enter a naira amount. Spray will quote SOL from CoinGecko and ask your wallet to approve one devnet
+                transfer.
+              </Text>
+              {wallet.account ? (
+                <Text selectable style={{ color: '#617067', fontSize: 12 }}>
+                  Guest wallet: {wallet.account.address}
+                </Text>
+              ) : (
+                <WalletUiConnectButton connect={wallet.connect} size="lg">
+                  Connect guest wallet
+                </WalletUiConnectButton>
+              )}
+              {wallet.account ? (
+                <>
+                  <TextInput
+                    editable={!pendingSignature && paymentStatus !== 'confirmed'}
+                    keyboardType="number-pad"
+                    maxLength={16}
+                    onChangeText={(value) => {
+                      setAmountNaira(value)
+                      setPaymentQuote(null)
+                    }}
+                    placeholder="Amount in naira"
+                    style={inputStyle}
+                    value={amountNaira}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={
+                      isQuoting ||
+                      isSendingPayment ||
+                      Boolean(pendingSignature) ||
+                      paymentStatus === 'confirmed' ||
+                      cluster.id !== 'solana:devnet'
+                    }
+                    onPress={() => void handleCreateQuote()}
+                    style={[
+                      buttonStyle,
+                      isQuoting ||
+                      isSendingPayment ||
+                      Boolean(pendingSignature) ||
+                      paymentStatus === 'confirmed' ||
+                      cluster.id !== 'solana:devnet'
+                        ? { opacity: 0.6 }
+                        : null,
+                    ]}
+                  >
+                    <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>
+                      {isQuoting ? 'Getting live quote...' : paymentQuote ? 'Refresh SOL quote' : 'Get SOL quote'}
+                    </Text>
+                  </Pressable>
+                  {cluster.id !== 'solana:devnet' ? (
+                    <Text style={{ color: '#A12A25' }}>Choose Devnet in Settings to use payments.</Text>
+                  ) : null}
+                </>
+              ) : null}
+              {paymentQuote ? (
+                <View style={{ backgroundColor: '#F4F7F4', borderRadius: 12, gap: 6, padding: 14 }}>
+                  <Text style={{ color: '#12241C', fontWeight: '800' }}>
+                    ₦{paymentQuote.amount_ngn.toLocaleString('en-NG')} = {paymentQuote.sol_amount} SOL
+                  </Text>
+                  <Text style={{ color: '#617067' }}>
+                    Rate: ₦{Number(paymentQuote.rate_ngn_per_sol).toLocaleString('en-NG')} per SOL
+                  </Text>
+                  <Text style={{ color: '#617067' }}>
+                    To: {shortAddress(paymentQuote.celebrant_wallet)} · Expires{' '}
+                    {new Date(paymentQuote.expires_at).toLocaleTimeString()}
+                  </Text>
+                </View>
+              ) : null}
+              {paymentQuote && !pendingSignature && paymentStatus !== 'confirmed' ? (
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={
+                    isSendingPayment ||
+                    paymentQuote.payer_wallet !== wallet.account?.address ||
+                    cluster.id !== 'solana:devnet'
+                  }
+                  onPress={() => void handleSendPayment()}
+                  style={[
+                    buttonStyle,
+                    isSendingPayment ||
+                    paymentQuote.payer_wallet !== wallet.account?.address ||
+                    cluster.id !== 'solana:devnet'
+                      ? { opacity: 0.6 }
+                      : null,
+                  ]}
+                >
+                  <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>
+                    {isSendingPayment ? 'Waiting for wallet...' : `Pay ${paymentQuote.sol_amount} SOL`}
+                  </Text>
+                </Pressable>
+              ) : null}
+              {pendingSignature && paymentStatus !== 'confirmed' ? (
+                <View style={{ gap: 8 }}>
+                  <Text selectable style={{ color: '#617067', fontSize: 12 }}>
+                    Transaction signature: {pendingSignature}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={isCheckingPayment}
+                    onPress={() => void handleCheckPayment(pendingSignature)}
+                    style={[buttonStyle, isCheckingPayment ? { opacity: 0.6 } : null]}
+                  >
+                    <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>
+                      {isCheckingPayment ? 'Checking devnet...' : 'Check payment again'}
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null}
+              {paymentStatus === 'confirmed' ? (
+                <Text style={{ color: '#145C3A', fontWeight: '800' }}>Payment confirmed. Thank you!</Text>
+              ) : null}
+            </View>
           </View>
         ) : (
           <>
@@ -225,7 +458,9 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
       {feedback ? (
         <Text style={{ color: feedback.kind === 'error' ? '#A12A25' : '#145C3A' }}>{feedback.message}</Text>
       ) : null}
-      <Text style={{ color: '#617067', fontSize: 12, textAlign: 'center' }}>No payment in this step.</Text>
+      <Text style={{ color: '#617067', fontSize: 12, textAlign: 'center' }}>
+        Payments are verified on Solana devnet. Never approve a transfer you did not expect.
+      </Text>
     </ScrollView>
   )
 }
