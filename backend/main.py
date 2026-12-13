@@ -1,6 +1,7 @@
 import os
 import secrets
 import sqlite3
+import time
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_CEILING
@@ -596,3 +597,47 @@ async def get_latest_confirmed_payment(
         "signature": payment["signature"],
         "confirmed_at": payment["confirmed_at"],
     }
+
+
+RATE_CACHE: dict[str, Any] = {"rate": None, "fetched_at": 0.0}
+RATE_CACHE_SECONDS = 60
+
+
+async def get_cached_sol_ngn_rate() -> Decimal | None:
+    if RATE_CACHE["rate"] is not None and time.monotonic() - RATE_CACHE["fetched_at"] < RATE_CACHE_SECONDS:
+        return RATE_CACHE["rate"]
+    try:
+        RATE_CACHE["rate"] = await get_sol_ngn_rate()
+        RATE_CACHE["fetched_at"] = time.monotonic()
+    except HTTPException:
+        pass  # Gifts still show when CoinGecko is briefly unavailable.
+    return RATE_CACHE["rate"]
+
+
+@app.get("/api/parties/{code}/gifts")
+async def get_party_gifts(code: str) -> list[dict[str, Any]]:
+    normalized_code = normalize_party_code(code)
+    with database_connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT q.display_name, q.amount_ngn, q.amount_lamports, p.signature, p.confirmed_at
+            FROM payments p
+            JOIN payment_quotes q ON q.quote_id = p.quote_id
+            WHERE p.status = 'confirmed' AND q.party_code = ?
+            ORDER BY p.confirmed_at, p.rowid
+            """,
+            (normalized_code,),
+        ).fetchall()
+
+    rate = await get_cached_sol_ngn_rate() if rows else None
+    return [
+        {
+            "signature": row["signature"],
+            "display_name": row["display_name"],
+            "amount_ngn": row["amount_ngn"],
+            "sol_amount": f"{Decimal(row['amount_lamports']) / LAMPORTS_PER_SOL:.9f}",
+            "value_now_ngn": None if rate is None else int(Decimal(row["amount_lamports"]) / LAMPORTS_PER_SOL * rate),
+            "confirmed_at": row["confirmed_at"],
+        }
+        for row in rows
+    ]

@@ -118,3 +118,17 @@ export async function getLatestConfirmedPayment(code: string, payerWallet: strin
   if (response.status === 404) return null
   return readResponse<ConfirmedPayment>(response)
 }
+
+export interface Gift {
+  signature: string
+  display_name: string
+  amount_ngn: number
+  sol_amount: string
+  value_now_ngn: number | null
+  confirmed_at: string
+}
+
+export async function getGifts(code: string): Promise<Gift[]> {
+  const response = await fetch(`${API_URL}/api/parties/${encodeURIComponent(code)}/gifts`)
+  return readResponse<Gift[]>(response)
+}

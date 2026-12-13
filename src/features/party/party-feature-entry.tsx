@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 
 import { useAppCluster } from '@/features/cluster/data-access/cluster-provider'
+import { PartyUiPartyScreen } from '@/features/party/ui/party-ui-party-screen'
 import { PartyUiQrCode } from '@/features/party/ui/party-ui-qr-code'
 import {
   confirmPayment,
@@ -50,6 +51,7 @@ function shortAddress(address: string) {
 
 export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCode?: string; joinOnly?: boolean }) {
   const wallet = useMobileWallet()
+  const [watchingCode, setWatchingCode] = useState<string | null>(null)
   const { client, cluster } = useAppCluster()
   const [hostedPartyState, setHostedPartyState] = useState<{ walletAddress: string; party: Party | null } | null>(null)
   const [joinedParty, setJoinedParty] = useState<JoinedParty | null>(null)
@@ -272,6 +274,9 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                   <Text selectable style={{ color: '#145C3A', fontSize: 28, fontWeight: '900', letterSpacing: 4 }}>
                     {party.code}
                   </Text>
+                  <View style={{ alignSelf: 'stretch' }}>
+                    <PartyUiPartyScreen key={party.code} code={party.code} />
+                  </View>
                 </View>
               ) : (
                 <Pressable
@@ -305,6 +310,18 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
             <Text style={{ color: '#12241C' }}>Welcome, {joinedParty.display_name}.</Text>
             <Text style={{ color: '#617067' }}>Party code: {joinedParty.code}</Text>
             <Text style={{ color: '#617067' }}>Celebrant wallet: {shortAddress(joinedParty.celebrant_wallet)}</Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setWatchingCode((current) => (current ? null : joinedParty.code))}
+              style={buttonStyle}
+            >
+              <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>
+                {watchingCode === joinedParty.code ? 'Hide party screen' : 'Watch party screen'}
+              </Text>
+            </Pressable>
+            {watchingCode === joinedParty.code ? (
+              <PartyUiPartyScreen key={joinedParty.code} code={joinedParty.code} />
+            ) : null}
             <View style={{ borderColor: '#DDE5DF', borderTopWidth: 1, gap: 12, marginTop: 8, paddingTop: 14 }}>
               <Text style={{ color: '#12241C', fontSize: 20, fontWeight: '800' }}>Spray money</Text>
               <Text style={{ color: '#617067' }}>
