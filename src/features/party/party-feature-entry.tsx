@@ -9,7 +9,6 @@ import {
   confirmPayment,
   createPaymentQuote,
   createParty,
-  getLatestConfirmedPayment,
   getLatestParty,
   joinParty,
   type JoinedParty,
@@ -68,7 +67,6 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   const [isSendingPayment, setIsSendingPayment] = useState(false)
   const [isCheckingPayment, setIsCheckingPayment] = useState(false)
   const walletAddress = wallet.account?.address
-  const joinedPartyCode = joinedParty?.code
 
   useEffect(() => {
     let active = true
@@ -93,32 +91,6 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
       active = false
     }
   }, [joinOnly, walletAddress])
-
-  useEffect(() => {
-    if (!joinedPartyCode || !walletAddress) return
-
-    let active = true
-    void getLatestConfirmedPayment(joinedPartyCode, walletAddress)
-      .then((payment) => {
-        if (active && payment) {
-          setPaymentQuote(payment.quote)
-          setPendingSignature(payment.signature)
-          setPaymentStatus('confirmed')
-        }
-      })
-      .catch((error: unknown) => {
-        if (active) {
-          setFeedback({
-            message: error instanceof Error ? error.message : 'Could not restore the confirmed payment.',
-            kind: 'error',
-          })
-        }
-      })
-
-    return () => {
-      active = false
-    }
-  }, [joinedPartyCode, partyJoinSession, walletAddress])
 
   const party = walletAddress && hostedPartyState?.walletAddress === walletAddress ? hostedPartyState.party : null
   const isPartyLoading = Boolean(walletAddress && !joinOnly && hostedPartyState?.walletAddress !== walletAddress)
@@ -277,7 +249,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   }
 
   return (
-    <ScrollView contentContainerStyle={{ backgroundColor: '#F4F7F4', gap: 16, padding: 18 }}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ backgroundColor: '#F4F7F4', gap: 16, padding: 18 }}>
       {!joinOnly ? (
         <View style={{ gap: 4 }}>
           <Text style={{ color: '#12241C', fontSize: 28, fontWeight: '800' }}>Spray</Text>
