@@ -2,14 +2,13 @@ import { useAudioPlayer } from 'expo-audio'
 import * as Linking from 'expo-linking'
 import * as Speech from 'expo-speech'
 import { useEffect, useRef, useState } from 'react'
-import { Animated, Easing, Text, Vibration, View } from 'react-native'
+import { Animated, Easing, Modal, Text, Vibration, View, useWindowDimensions } from 'react-native'
 
 import { getGifts, type Gift } from '@/features/party/data-access/party-api'
 import { Card, ListRow, SprayColors } from '@/features/shell/ui/shell-ui-components'
 
 const NOTE_COLORS = ['#F3C65D', '#67D4B5', '#FF9B72', '#A9A2F5']
 const NOTE_COUNT = 24
-const STAGE_HEIGHT = 300
 const POLL_MS = 3000
 
 function naira(value: number) {
@@ -32,7 +31,7 @@ function leaderboard(gifts: Gift[]) {
   return [...totals.values()].sort((a, b) => b.total - a.total)
 }
 
-function RainNote({ index }: { index: number }) {
+function RainNote({ height, index, width }: { height: number; index: number; width: number }) {
   const [fall] = useState(() => new Animated.Value(0))
 
   useEffect(() => {
@@ -47,7 +46,7 @@ function RainNote({ index }: { index: number }) {
     return () => animation.stop()
   }, [fall, index])
 
-  const translateY = fall.interpolate({ inputRange: [0, 1], outputRange: [-50, STAGE_HEIGHT + 20] })
+  const translateY = fall.interpolate({ inputRange: [0, 1], outputRange: [-60, height + 80] })
   const rotate = fall.interpolate({ inputRange: [0, 1], outputRange: ['0deg', index % 2 ? '220deg' : '-220deg'] })
 
   return (
@@ -60,7 +59,7 @@ function RainNote({ index }: { index: number }) {
         borderWidth: 2,
         height: 32,
         justifyContent: 'center',
-        left: `${(index * 37) % 84}%`,
+        left: ((index * 37) % 100) * Math.max(0, width - 58) * 0.01,
         position: 'absolute',
         top: 0,
         transform: [{ translateY }, { rotate }],
@@ -74,12 +73,19 @@ function RainNote({ index }: { index: number }) {
 
 export function PartyUiPartyScreen({ code }: { code: string }) {
   const cheer = useAudioPlayer(require('../../../../assets/sounds/spray-all.wav'))
+  const { height, width } = useWindowDimensions()
   const [gifts, setGifts] = useState<Gift[]>([])
   const [headline, setHeadline] = useState('Waiting for the first spray...')
   const [burst, setBurst] = useState(0)
   const [offline, setOffline] = useState(false)
   const seen = useRef<Set<string> | null>(null)
   const leader = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (burst === 0) return
+    const timeout = setTimeout(() => setBurst(0), 3300)
+    return () => clearTimeout(timeout)
+  }, [burst])
 
   useEffect(() => {
     let active = true
@@ -138,54 +144,73 @@ export function PartyUiPartyScreen({ code }: { code: string }) {
   const rankedGuests = leaderboard(gifts)
 
   return (
-    <View style={{ gap: 10 }}>
-      <View style={{ backgroundColor: SprayColors.dark, borderRadius: 24, height: 260, overflow: 'hidden' }}>
-        {burst > 0
-          ? Array.from({ length: NOTE_COUNT }, (_, index) => <RainNote key={`${burst}-${index}`} index={index} />)
-          : null}
-        <View style={{ alignItems: 'center', flex: 1, justifyContent: 'center', padding: 16 }}>
-          <Text style={{ color: '#D6E8DD', fontSize: 13, fontWeight: '700', textAlign: 'center' }}>TOTAL SPRAYED</Text>
-          <Text style={{ color: SprayColors.gold, fontSize: 40, fontWeight: '900', marginTop: 8 }}>{naira(total)}</Text>
-          <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '700', marginTop: 12, textAlign: 'center' }}>
-            {headline}
-          </Text>
+    <>
+      <View style={{ gap: 10 }}>
+        <View style={{ backgroundColor: SprayColors.dark, borderRadius: 24, height: 260, overflow: 'hidden' }}>
+          <View style={{ alignItems: 'center', flex: 1, justifyContent: 'center', padding: 16 }}>
+            <Text style={{ color: '#D6E8DD', fontSize: 13, fontWeight: '700', textAlign: 'center' }}>
+              TOTAL SPRAYED
+            </Text>
+            <Text style={{ color: SprayColors.gold, fontSize: 40, fontWeight: '900', marginTop: 8 }}>
+              {naira(total)}
+            </Text>
+            <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '700', marginTop: 12, textAlign: 'center' }}>
+              {headline}
+            </Text>
+          </View>
         </View>
+
+        {offline ? <Text style={{ color: '#A12A25' }}>Cannot reach the party service. Retrying...</Text> : null}
+
+        {rankedGuests.length > 0 ? (
+          <Card>
+            <Text style={{ color: SprayColors.text, fontSize: 18, fontWeight: '800' }}>Top supporters</Text>
+            {rankedGuests.slice(0, 3).map((guest, index) => (
+              <ListRow
+                amount={naira(guest.total)}
+                highlighted
+                icon="trophy-outline"
+                key={guest.name}
+                subtitle={`#${index + 1} · ${partyTitle(guest.total)}`}
+                title={guest.name}
+              />
+            ))}
+          </Card>
+        ) : null}
+
+        {gifts.length > 0 ? (
+          <Card>
+            <Text style={{ color: SprayColors.text, fontSize: 18, fontWeight: '800' }}>Gift Book</Text>
+            {[...gifts].reverse().map((gift) => (
+              <ListRow
+                amount={naira(gift.amount_ngn)}
+                initial={gift.display_name.slice(0, 1)}
+                key={gift.signature}
+                onPress={() => void Linking.openURL(`https://explorer.solana.com/tx/${gift.signature}?cluster=devnet`)}
+                subtitle={`${Number(gift.sol_amount).toFixed(4)} SOL · View on Solana`}
+                title={gift.display_name}
+              />
+            ))}
+          </Card>
+        ) : null}
+        <Text style={{ color: SprayColors.muted, fontSize: 12 }}>Market data by CoinGecko</Text>
       </View>
 
-      {offline ? <Text style={{ color: '#A12A25' }}>Cannot reach the party service. Retrying...</Text> : null}
-
-      {rankedGuests.length > 0 ? (
-        <Card>
-          <Text style={{ color: SprayColors.text, fontSize: 18, fontWeight: '800' }}>Top supporters</Text>
-          {rankedGuests.slice(0, 3).map((guest, index) => (
-            <ListRow
-              amount={naira(guest.total)}
-              highlighted
-              icon="trophy-outline"
-              key={guest.name}
-              subtitle={`#${index + 1} · ${partyTitle(guest.total)}`}
-              title={guest.name}
-            />
-          ))}
-        </Card>
-      ) : null}
-
-      {gifts.length > 0 ? (
-        <Card>
-          <Text style={{ color: SprayColors.text, fontSize: 18, fontWeight: '800' }}>Gift Book</Text>
-          {[...gifts].reverse().map((gift) => (
-            <ListRow
-              amount={naira(gift.amount_ngn)}
-              initial={gift.display_name.slice(0, 1)}
-              key={gift.signature}
-              onPress={() => void Linking.openURL(`https://explorer.solana.com/tx/${gift.signature}?cluster=devnet`)}
-              subtitle={`Worth now: ${gift.value_now_ngn === null ? 'unavailable' : naira(gift.value_now_ngn)} · View on Solana`}
-              title={`${gift.display_name} · ${gift.sol_amount} SOL`}
-            />
-          ))}
-          <Text style={{ color: SprayColors.muted, fontSize: 12 }}>Market data by CoinGecko</Text>
-        </Card>
-      ) : null}
-    </View>
+      <Modal
+        animationType="none"
+        onRequestClose={() => setBurst(0)}
+        statusBarTranslucent
+        transparent
+        visible={burst > 0}
+      >
+        <View pointerEvents="none" style={{ flex: 1 }}>
+          {burst > 0
+            ? Array.from({ length: NOTE_COUNT }, (_, index) => (
+                <RainNote height={height} index={index} key={`${burst}-${index}`} width={width} />
+              ))
+            : null}
+        </View>
+      </Modal>
+    </>
   )
 }

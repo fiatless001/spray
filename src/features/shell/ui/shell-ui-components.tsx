@@ -2,6 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import type { ComponentProps, PropsWithChildren, ReactNode } from 'react'
 import type { TextInputProps, ViewStyle } from 'react-native'
 import { Pressable, Text, TextInput, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 export const SprayColors = {
   background: '#F6F8F7',
@@ -26,6 +27,8 @@ export function ScreenHeader({
   onBack?: () => void
   right?: ReactNode
 }) {
+  const insets = useSafeAreaInsets()
+
   return (
     <View
       style={{
@@ -37,7 +40,8 @@ export function ScreenHeader({
         gap: 12,
         minHeight: 92,
         paddingHorizontal: 20,
-        paddingVertical: 18,
+        paddingBottom: 18,
+        paddingTop: Math.max(18, insets.top + 10),
       }}
     >
       {onBack ? (

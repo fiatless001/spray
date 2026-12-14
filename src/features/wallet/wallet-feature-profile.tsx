@@ -5,7 +5,7 @@ import { Text, View } from 'react-native'
 import { useAppCluster } from '@/features/cluster/data-access/cluster-provider'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
 import { ScreenHeader, SprayColors } from '@/features/shell/ui/shell-ui-components'
-import { WalletFeatureAccount } from '@/features/wallet/wallet-feature-account'
+import { WalletFeatureAccount, WalletFeatureDisconnectButton } from '@/features/wallet/wallet-feature-account'
 import { WalletFeatureBalance } from '@/features/wallet/wallet-feature-balance'
 import { WalletUiConnectButton } from '@/features/wallet/ui/wallet-ui-connect-button'
 
@@ -25,17 +25,12 @@ export function WalletFeatureProfile() {
   )
 
   return (
-    <ShellUiPage>
-      <ScreenHeader title="Profile" subtitle="Your Spray wallet" />
+    <ShellUiPage header={<ScreenHeader title="Profile" subtitle="Your Spray wallet" />}>
       {wallet.account ? (
         <>
-          <WalletFeatureAccount
-            account={wallet.account}
-            disconnect={wallet.disconnect}
-            showDisconnectLabel
-            showFullAddress
-          />
+          <WalletFeatureAccount account={wallet.account} disconnect={wallet.disconnect} profileLayout />
           <WalletFeatureBalance account={wallet.account} cluster={devnet} />
+          <WalletFeatureDisconnectButton disconnect={wallet.disconnect} />
         </>
       ) : (
         <View style={{ backgroundColor: SprayColors.white, borderRadius: 20, gap: 12, padding: 18 }}>

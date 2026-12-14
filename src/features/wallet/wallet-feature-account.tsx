@@ -13,27 +13,12 @@ import { formatError } from '@/features/wallet/util/format-error'
 
 const WALLET_DISCONNECT_TOAST_ID = 'wallet-disconnect-error'
 
-export function WalletFeatureAccount({
-  account,
-  disconnect,
-  showFullAddress = false,
-  showDisconnectLabel = false,
-}: {
-  account: Account
-  disconnect: () => Promise<void>
-  showFullAddress?: boolean
-  showDisconnectLabel?: boolean
-}) {
-  const label = account.label ?? 'Mobile wallet'
+function useWalletDisconnect(disconnect: () => Promise<void>) {
   const { toast } = useToast()
   const [isDisconnecting, setIsDisconnecting] = useState(false)
-  const { data: skrDomain } = useGetPrimarySkrDomain(account.address)
-  const { data: isSeekerVerified } = useHasSeekerGenesisToken(account.address)
 
   async function handleDisconnect() {
-    if (isDisconnecting) {
-      return
-    }
+    if (isDisconnecting) return
 
     setIsDisconnecting(true)
     try {
@@ -52,47 +37,86 @@ export function WalletFeatureAccount({
     }
   }
 
+  return { handleDisconnect, isDisconnecting }
+}
+
+export function WalletFeatureAccount({
+  account,
+  disconnect,
+  profileLayout = false,
+  showFullAddress = false,
+  showDisconnectLabel = false,
+}: {
+  account: Account
+  disconnect: () => Promise<void>
+  profileLayout?: boolean
+  showFullAddress?: boolean
+  showDisconnectLabel?: boolean
+}) {
+  const label = account.label ?? 'Mobile wallet'
+  const { data: skrDomain } = useGetPrimarySkrDomain(account.address)
+  const { data: isSeekerVerified } = useHasSeekerGenesisToken(account.address)
+  const { handleDisconnect, isDisconnecting } = useWalletDisconnect(disconnect)
+
   return (
     <Card>
-      <View style={{ alignItems: 'center', flexDirection: 'row', gap: 14 }}>
+      <View
+        style={{
+          alignItems: 'center',
+          flexDirection: profileLayout ? 'column' : 'row',
+          gap: 14,
+        }}
+      >
         <View
           style={{
             alignItems: 'center',
             backgroundColor: '#E8F1EB',
-            borderRadius: 28,
-            height: 56,
+            borderRadius: profileLayout ? 40 : 28,
+            height: profileLayout ? 80 : 56,
             justifyContent: 'center',
-            width: 56,
+            width: profileLayout ? 80 : 56,
           }}
         >
-          <Ionicons color={SprayColors.green} name="person" size={25} />
+          <Ionicons color={SprayColors.green} name="person" size={profileLayout ? 36 : 25} />
         </View>
-        <View style={{ flex: 1, gap: 4 }}>
-          <Text style={{ color: SprayColors.text, fontSize: 18, fontWeight: '800' }}>{label}</Text>
-          <Text selectable style={{ color: SprayColors.muted, fontSize: 12, lineHeight: 18 }}>
-            {showFullAddress
-              ? skrDomain
-                ? `${skrDomain} · ${account.address}`
-                : account.address
-              : skrDomain
-                ? `${skrDomain} · ${ellipsify(account.address)}`
-                : ellipsify(account.address)}
-          </Text>
-        </View>
-        <Pressable
-          accessibilityLabel="Disconnect wallet"
-          accessibilityRole="button"
-          disabled={isDisconnecting}
-          onPress={() => void handleDisconnect()}
-          style={{ alignItems: 'center', gap: 5, opacity: isDisconnecting ? 0.6 : 1 }}
+        <View
+          style={{ alignItems: profileLayout ? 'center' : 'flex-start', flex: profileLayout ? undefined : 1, gap: 4 }}
         >
-          {showDisconnectLabel ? (
-            <Text style={{ color: '#A12A25', fontSize: 12, fontWeight: '700' }}>
-              {isDisconnecting ? 'Disconnecting…' : 'Disconnect'}
+          {profileLayout ? (
+            <Text selectable style={{ color: SprayColors.text, fontSize: 15, fontWeight: '700' }}>
+              {ellipsify(account.address)}
             </Text>
-          ) : null}
-          <Ionicons color={SprayColors.green} name="power" size={20} />
-        </Pressable>
+          ) : (
+            <>
+              <Text style={{ color: SprayColors.text, fontSize: 18, fontWeight: '800' }}>{label}</Text>
+              <Text selectable style={{ color: SprayColors.muted, fontSize: 12, lineHeight: 18 }}>
+                {showFullAddress
+                  ? skrDomain
+                    ? `${skrDomain} · ${account.address}`
+                    : account.address
+                  : skrDomain
+                    ? `${skrDomain} · ${ellipsify(account.address)}`
+                    : ellipsify(account.address)}
+              </Text>
+            </>
+          )}
+        </View>
+        {!profileLayout ? (
+          <Pressable
+            accessibilityLabel="Disconnect wallet"
+            accessibilityRole="button"
+            disabled={isDisconnecting}
+            onPress={() => void handleDisconnect()}
+            style={{ alignItems: 'center', gap: 5, opacity: isDisconnecting ? 0.6 : 1 }}
+          >
+            {showDisconnectLabel ? (
+              <Text style={{ color: '#A12A25', fontSize: 12, fontWeight: '700' }}>
+                {isDisconnecting ? 'Disconnecting…' : 'Disconnect'}
+              </Text>
+            ) : null}
+            <Ionicons color={SprayColors.green} name="power" size={20} />
+          </Pressable>
+        ) : null}
       </View>
       {isSeekerVerified ? (
         <Chip className="self-start" color="success" size="sm" variant="soft">
@@ -100,5 +124,33 @@ export function WalletFeatureAccount({
         </Chip>
       ) : null}
     </Card>
+  )
+}
+
+export function WalletFeatureDisconnectButton({ disconnect }: { disconnect: () => Promise<void> }) {
+  const { handleDisconnect, isDisconnecting } = useWalletDisconnect(disconnect)
+
+  return (
+    <Pressable
+      accessibilityLabel="Disconnect wallet"
+      accessibilityRole="button"
+      disabled={isDisconnecting}
+      onPress={() => void handleDisconnect()}
+      style={{
+        alignItems: 'center',
+        alignSelf: 'stretch',
+        backgroundColor: 'transparent',
+        borderColor: '#A12A25',
+        borderRadius: 16,
+        borderWidth: 1.5,
+        justifyContent: 'center',
+        minHeight: 52,
+        opacity: isDisconnecting ? 0.6 : 1,
+      }}
+    >
+      <Text style={{ color: '#A12A25', fontSize: 15, fontWeight: '800' }}>
+        {isDisconnecting ? 'Disconnecting…' : 'Disconnect'}
+      </Text>
+    </Pressable>
   )
 }

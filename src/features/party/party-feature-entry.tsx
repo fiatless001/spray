@@ -73,6 +73,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   const [paymentQuote, setPaymentQuote] = useState<PaymentQuote | null>(null)
   const [pendingSignature, setPendingSignature] = useState<string | null>(null)
   const [paymentStatus, setPaymentStatus] = useState<'pending' | 'confirmed' | null>(null)
+  const [sprayModalDismissed, setSprayModalDismissed] = useState(false)
   const [partyJoinSession, setPartyJoinSession] = useState(0)
   const [feedback, setFeedback] = useState<{ message: string; kind: 'error' | 'success' } | null>(null)
   const [isCreating, setIsCreating] = useState(false)
@@ -173,6 +174,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
       const confirmation = await confirmPayment(paymentQuote.quote_id, signature)
       if (confirmation.status === 'confirmed') {
         setPaymentStatus('confirmed')
+        setSprayModalDismissed(false)
         setFeedback({ message: 'Payment confirmed on Solana devnet.', kind: 'success' })
       } else {
         setPaymentStatus('pending')
@@ -198,6 +200,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     setPaymentQuote(null)
     setPendingSignature(null)
     setPaymentStatus(null)
+    setSprayModalDismissed(false)
     setAmountNaira('')
     setFeedback(null)
     setPartyJoinSession((current) => current + 1)
@@ -206,6 +209,8 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   function leaveParty() {
     setJoinedParty(null)
     setWatchingCode(null)
+    setPartyCode('')
+    setDisplayName('')
     setAmountNaira('')
     setPaymentQuote(null)
     setPendingSignature(null)
@@ -326,11 +331,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     mode === 'create' ? 'Celebrant' : mode === 'join' ? (joinedParty ? 'Spray a gift' : 'Join party') : 'Spray'
 
   return (
-    <ScrollView
-      keyboardShouldPersistTaps="handled"
-      style={{ backgroundColor: C.bg }}
-      contentContainerStyle={{ gap: 18, paddingBottom: 40 }}
-    >
+    <View style={{ backgroundColor: C.bg, flex: 1 }}>
       <ScreenHeader
         title={screenTitle}
         subtitle={wallet.account ? shortAddress(wallet.account.address) : 'Celebrate together. Make it rain.'}
@@ -350,223 +351,251 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
         }
       />
 
-      <View style={{ gap: 16, paddingHorizontal: 18 }}>
-        {!wallet.account ? (
-          <Card>
-            <Text style={{ color: C.ink, fontSize: 22, fontWeight: '800' }}>Welcome to Spray</Text>
-            <Text style={{ color: C.mute, fontSize: 14, lineHeight: 20 }}>
-              Connect your wallet to create a party or join the celebration.
-            </Text>
-            <WalletUiConnectButton connect={wallet.connect} size="lg">
-              Connect Wallet
-            </WalletUiConnectButton>
-          </Card>
-        ) : !mode ? (
-          <>
-            <WalletFeatureBalance account={wallet.account} cluster={devnet} variant="hero" />
-            <View style={{ flexDirection: 'row', gap: 12 }}>
-              {[
-                { icon: 'sparkles-outline' as const, label: 'Create party', action: () => setMode('create') },
-                { icon: 'people-outline' as const, label: 'Join party', action: () => setMode('join') },
-              ].map((item) => (
-                <Pressable
-                  accessibilityRole="button"
-                  key={item.label}
-                  onPress={item.action}
-                  style={{
-                    alignItems: 'flex-start',
-                    backgroundColor: SprayColors.white,
-                    borderRadius: 22,
-                    elevation: 3,
-                    flex: 1,
-                    gap: 18,
-                    minHeight: 150,
-                    padding: 18,
-                    shadowColor: SprayColors.dark,
-                    shadowOffset: { height: 4, width: 0 },
-                    shadowOpacity: 0.08,
-                    shadowRadius: 12,
-                  }}
-                >
-                  <View
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        style={{ flex: 1 }}
+        contentContainerStyle={{ gap: 18, paddingBottom: 40 }}
+      >
+        <View style={{ gap: 16, paddingHorizontal: 18 }}>
+          {!wallet.account ? (
+            <Card>
+              <Text style={{ color: C.ink, fontSize: 22, fontWeight: '800' }}>Welcome to Spray</Text>
+              <Text style={{ color: C.mute, fontSize: 14, lineHeight: 20 }}>
+                Connect your wallet to create a party or join the celebration.
+              </Text>
+              <WalletUiConnectButton connect={wallet.connect} size="lg">
+                Connect Wallet
+              </WalletUiConnectButton>
+            </Card>
+          ) : !mode ? (
+            <>
+              <WalletFeatureBalance account={wallet.account} cluster={devnet} variant="hero" />
+              <View style={{ flexDirection: 'row', gap: 12 }}>
+                {[
+                  { icon: 'sparkles-outline' as const, label: 'Create party', action: () => setMode('create') },
+                  { icon: 'people-outline' as const, label: 'Join party', action: () => setMode('join') },
+                ].map((item) => (
+                  <Pressable
+                    accessibilityRole="button"
+                    key={item.label}
+                    onPress={item.action}
                     style={{
-                      alignItems: 'center',
-                      backgroundColor: '#E8F1EB',
+                      alignItems: 'flex-start',
+                      backgroundColor: SprayColors.white,
                       borderRadius: 22,
-                      height: 44,
-                      justifyContent: 'center',
-                      width: 44,
+                      elevation: 3,
+                      flex: 1,
+                      gap: 18,
+                      minHeight: 150,
+                      padding: 18,
+                      shadowColor: SprayColors.dark,
+                      shadowOffset: { height: 4, width: 0 },
+                      shadowOpacity: 0.08,
+                      shadowRadius: 12,
                     }}
                   >
-                    <Ionicons color={C.green} name={item.icon} size={22} />
-                  </View>
-                  <Text style={{ color: C.ink, fontSize: 17, fontWeight: '800' }}>{item.label}</Text>
-                  <Ionicons color={C.green} name="arrow-forward" size={18} />
-                </Pressable>
-              ))}
-            </View>
-          </>
-        ) : mode === 'create' ? (
-          party ? (
-            <>
-              <Card style={{ alignItems: 'center', paddingVertical: 24 }}>
-                <Text style={{ color: C.mute, fontSize: 14 }}>Guests scan this or type the party code</Text>
-                <PartyUiQrCode value={joinUrl} />
-                <Text selectable style={{ color: C.green, fontSize: 38, fontWeight: '900', letterSpacing: 7 }}>
-                  {party.code}
-                </Text>
-                <Text style={{ color: C.mute, fontSize: 13 }}>Gifts go to {shortAddress(party.celebrant_wallet)}</Text>
-              </Card>
-              <PartyUiPartyScreen key={party.code} code={party.code} />
+                    <View
+                      style={{
+                        alignItems: 'center',
+                        backgroundColor: '#E8F1EB',
+                        borderRadius: 22,
+                        height: 44,
+                        justifyContent: 'center',
+                        width: 44,
+                      }}
+                    >
+                      <Ionicons color={C.green} name={item.icon} size={22} />
+                    </View>
+                    <Text style={{ color: C.ink, fontSize: 17, fontWeight: '800' }}>{item.label}</Text>
+                    <Ionicons color={C.green} name="arrow-forward" size={18} />
+                  </Pressable>
+                ))}
+              </View>
             </>
-          ) : (
+          ) : mode === 'create' ? (
+            party ? (
+              <>
+                <Card style={{ alignItems: 'center', paddingVertical: 24 }}>
+                  <Text style={{ color: C.mute, fontSize: 14 }}>Guests scan this or type the party code</Text>
+                  <PartyUiQrCode value={joinUrl} />
+                  <Text selectable style={{ color: C.green, fontSize: 38, fontWeight: '900', letterSpacing: 7 }}>
+                    {party.code}
+                  </Text>
+                  <Text style={{ color: C.mute, fontSize: 13 }}>
+                    Gifts go to {shortAddress(party.celebrant_wallet)}
+                  </Text>
+                </Card>
+                <PartyUiPartyScreen key={party.code} code={party.code} />
+              </>
+            ) : (
+              <Card>
+                <Text style={{ color: C.ink, fontSize: 22, fontWeight: '800' }}>Start your party</Text>
+                <Text style={{ color: C.mute, fontSize: 14, lineHeight: 20 }}>
+                  Wallet {shortAddress(wallet.account.address)}
+                </Text>
+                <Btn
+                  disabled={isCreating || isPartyLoading}
+                  label={isPartyLoading ? 'Loading…' : isCreating ? 'Creating…' : 'Create party'}
+                  onPress={() => void handleCreateParty()}
+                />
+              </Card>
+            )
+          ) : !joinedParty ? (
             <Card>
-              <Text style={{ color: C.ink, fontSize: 22, fontWeight: '800' }}>Start your party</Text>
-              <Text style={{ color: C.mute, fontSize: 14, lineHeight: 20 }}>
-                Wallet {shortAddress(wallet.account.address)}
-              </Text>
+              <Text style={{ color: C.ink, fontSize: 22, fontWeight: '800' }}>Join a party</Text>
+              <Input
+                autoCapitalize="characters"
+                autoCorrect={false}
+                maxLength={6}
+                onChangeText={setPartyCode}
+                placeholder="Party code"
+                value={partyCode}
+              />
+              <Input
+                autoCapitalize="words"
+                autoCorrect={false}
+                maxLength={40}
+                onChangeText={setDisplayName}
+                placeholder="Your name"
+                value={displayName}
+              />
               <Btn
-                disabled={isCreating || isPartyLoading}
-                label={isPartyLoading ? 'Loading…' : isCreating ? 'Creating…' : 'Create party'}
-                onPress={() => void handleCreateParty()}
+                disabled={isJoining}
+                label={isJoining ? 'Joining…' : 'Join party'}
+                onPress={() => void handleJoinParty()}
               />
             </Card>
-          )
-        ) : !joinedParty ? (
-          <Card>
-            <Text style={{ color: C.ink, fontSize: 22, fontWeight: '800' }}>Join a party</Text>
-            <Input
-              autoCapitalize="characters"
-              autoCorrect={false}
-              maxLength={6}
-              onChangeText={setPartyCode}
-              placeholder="Party code"
-              value={partyCode}
-            />
-            <Input
-              autoCapitalize="words"
-              autoCorrect={false}
-              maxLength={40}
-              onChangeText={setDisplayName}
-              placeholder="Your name"
-              value={displayName}
-            />
-            <Btn
-              disabled={isJoining}
-              label={isJoining ? 'Joining…' : 'Join party'}
-              onPress={() => void handleJoinParty()}
-            />
-          </Card>
-        ) : (
-          <>
-            <Card>
-              <Text style={{ color: C.ink, fontSize: 22, fontWeight: '800', textAlign: 'center' }}>
-                Spray, {joinedParty.display_name}
-              </Text>
-              <Text style={{ color: C.mute, fontSize: 13, textAlign: 'center' }}>
-                Party {joinedParty.code} · to {shortAddress(joinedParty.celebrant_wallet)}
-              </Text>
-              {!locked ? (
-                <>
-                  <Text style={{ color: C.mute, fontSize: 13, fontWeight: '700', textAlign: 'center' }}>
-                    Choose or enter an amount
-                  </Text>
-                  <Input
-                    accessibilityLabel="Amount in naira"
-                    keyboardType="number-pad"
-                    maxLength={16}
-                    onChangeText={(value) => {
-                      setAmountNaira(value)
-                      setPaymentQuote(null)
-                    }}
-                    placeholder="₦ 0"
-                    style={{ fontSize: 34, fontWeight: '900', minHeight: 84, textAlign: 'center' }}
-                    value={amountNaira}
-                  />
-                  <View style={{ flexDirection: 'row', gap: 8 }}>
-                    {[1000, 5000, 10000].map((value) => (
-                      <View key={value} style={{ flex: 1 }}>
-                        <Btn
-                          quiet
-                          label={`₦${value.toLocaleString('en-NG')}`}
-                          onPress={() => {
-                            setAmountNaira(String(value))
-                            setPaymentQuote(null)
-                          }}
-                        />
-                      </View>
-                    ))}
-                  </View>
-                  <Text style={{ color: C.mute, fontSize: 12, textAlign: 'center' }}>Minimum spray is ₦500.</Text>
-                </>
-              ) : null}
-            </Card>
-
-            {paymentQuote ? (
+          ) : (
+            <>
               <Card>
-                <Text style={{ color: C.mute, fontSize: 13, fontWeight: '700' }}>Payment summary</Text>
-                <Text style={{ color: C.green, fontSize: 28, fontWeight: '900' }}>
-                  ₦{paymentQuote.amount_ngn.toLocaleString('en-NG')}
+                <Text style={{ color: C.ink, fontSize: 22, fontWeight: '800', textAlign: 'center' }}>
+                  To: {shortAddress(joinedParty.celebrant_wallet)}
                 </Text>
-                <Text style={{ color: C.ink, fontSize: 14 }}>
-                  {paymentQuote.sol_amount} SOL at ₦{Number(paymentQuote.rate_ngn_per_sol).toLocaleString('en-NG')} per
-                  SOL
-                </Text>
-                <Text style={{ color: C.mute, fontSize: 12 }}>Live rate by CoinGecko</Text>
+                <Text style={{ color: C.mute, fontSize: 13, textAlign: 'center' }}>Party {joinedParty.code}</Text>
                 {!locked ? (
-                  <PrimaryButton
-                    disabled={isSendingPayment || !onDevnet || paymentQuote.payer_wallet !== wallet.account.address}
-                    label={isSendingPayment ? 'Waiting for wallet…' : `Pay ${paymentQuote.sol_amount} SOL`}
-                    onPress={() => void handleSendPayment()}
-                  />
+                  <>
+                    <Text style={{ color: C.mute, fontSize: 13, fontWeight: '700', textAlign: 'center' }}>
+                      Choose or enter an amount
+                    </Text>
+                    <Input
+                      accessibilityLabel="Amount in naira"
+                      keyboardType="number-pad"
+                      maxLength={16}
+                      onChangeText={(value) => {
+                        setAmountNaira(value)
+                        setPaymentQuote(null)
+                      }}
+                      placeholder="₦ 0"
+                      style={{ fontSize: 34, fontWeight: '900', minHeight: 84, textAlign: 'center' }}
+                      value={amountNaira}
+                    />
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      {[1000, 5000, 10000].map((value) => (
+                        <View key={value} style={{ flex: 1 }}>
+                          <Btn
+                            quiet
+                            label={`₦${value.toLocaleString('en-NG')}`}
+                            onPress={() => {
+                              setAmountNaira(String(value))
+                              setPaymentQuote(null)
+                            }}
+                          />
+                        </View>
+                      ))}
+                    </View>
+                    <Text
+                      style={{
+                        color: amountNaira && Number(amountNaira) < 500 ? '#A12A25' : C.mute,
+                        fontSize: 12,
+                        textAlign: 'center',
+                      }}
+                    >
+                      Minimum spray is ₦500.
+                    </Text>
+                  </>
                 ) : null}
               </Card>
-            ) : null}
 
-            {!locked && !paymentQuote && isQuoting ? (
-              <Text style={{ color: C.mute, textAlign: 'center' }}>Getting live rate…</Text>
-            ) : null}
-            {pendingSignature && paymentStatus !== 'confirmed' ? (
-              <PrimaryButton
-                disabled={isCheckingPayment}
-                label={isCheckingPayment ? 'Checking…' : 'Check payment again'}
-                onPress={() => void handleCheckPayment(pendingSignature)}
-                variant="soft"
-              />
-            ) : null}
-            {!onDevnet ? (
-              <Text style={{ color: '#A12A25', textAlign: 'center' }}>Choose Devnet in Settings to pay.</Text>
-            ) : null}
-            {paymentStatus === 'confirmed' && paymentQuote ? (
-              <>
-                <PartyUiSprayAnimation
-                  key={`${partyJoinSession}:${pendingSignature ?? paymentQuote.quote_id}`}
-                  amountNgn={paymentQuote.amount_ngn}
+              {paymentQuote ? (
+                <Card>
+                  <Text style={{ color: C.mute, fontSize: 13, fontWeight: '700' }}>Payment summary</Text>
+                  <Text style={{ color: C.green, fontSize: 28, fontWeight: '900' }}>
+                    ₦{paymentQuote.amount_ngn.toLocaleString('en-NG')}
+                  </Text>
+                  <Text style={{ color: C.ink, fontSize: 14 }}>
+                    {Number(paymentQuote.sol_amount).toFixed(4)} SOL at ₦
+                    {Number(paymentQuote.rate_ngn_per_sol).toLocaleString('en-NG')} per SOL
+                  </Text>
+                  {!locked ? (
+                    <PrimaryButton
+                      disabled={isSendingPayment || !onDevnet || paymentQuote.payer_wallet !== wallet.account.address}
+                      label={
+                        isSendingPayment
+                          ? 'Waiting for wallet…'
+                          : `Pay ${Number(paymentQuote.sol_amount).toFixed(4)} SOL`
+                      }
+                      onPress={() => void handleSendPayment()}
+                    />
+                  ) : null}
+                </Card>
+              ) : null}
+
+              {!locked && !paymentQuote && isQuoting ? (
+                <Text style={{ color: C.mute, textAlign: 'center' }}>Getting live rate…</Text>
+              ) : null}
+              {pendingSignature && paymentStatus !== 'confirmed' ? (
+                <PrimaryButton
+                  disabled={isCheckingPayment}
+                  label={isCheckingPayment ? 'Checking…' : 'Check payment again'}
+                  onPress={() => void handleCheckPayment(pendingSignature)}
+                  variant="soft"
                 />
-                <Btn label="Spray again" onPress={sprayAgain} />
-              </>
-            ) : null}
-            <Btn
-              quiet
-              label={watchingCode === joinedParty.code ? 'Hide party screen' : 'Watch party screen'}
-              onPress={() => setWatchingCode((current) => (current ? null : joinedParty.code))}
-            />
-            {watchingCode === joinedParty.code ? (
-              <PartyUiPartyScreen key={joinedParty.code} code={joinedParty.code} />
-            ) : null}
-            <Btn quiet label="Leave party" onPress={leaveParty} />
-          </>
-        )}
+              ) : null}
+              {!onDevnet ? (
+                <Text style={{ color: '#A12A25', textAlign: 'center' }}>Choose Devnet in Settings to pay.</Text>
+              ) : null}
+              <View style={{ flexDirection: 'row', gap: 24, justifyContent: 'center' }}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setWatchingCode((current) => (current ? null : joinedParty.code))}
+                  style={{ paddingVertical: 8 }}
+                >
+                  <Text style={{ color: C.green, fontSize: 12, fontWeight: '700', textDecorationLine: 'underline' }}>
+                    {watchingCode === joinedParty.code ? 'Hide party screen' : 'Watch party screen'}
+                  </Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" onPress={leaveParty} style={{ paddingVertical: 8 }}>
+                  <Text style={{ color: C.green, fontSize: 12, fontWeight: '700', textDecorationLine: 'underline' }}>
+                    Leave party
+                  </Text>
+                </Pressable>
+              </View>
+              {watchingCode === joinedParty.code ? (
+                <PartyUiPartyScreen key={joinedParty.code} code={joinedParty.code} />
+              ) : null}
+            </>
+          )}
 
-        {feedback ? (
-          <Text style={{ color: feedback.kind === 'error' ? '#A12A25' : C.green, textAlign: 'center' }}>
-            {feedback.message}
+          {feedback ? (
+            <Text style={{ color: feedback.kind === 'error' ? '#A12A25' : C.green, textAlign: 'center' }}>
+              {feedback.message}
+            </Text>
+          ) : null}
+          <Text style={{ color: C.mute, fontSize: 11, textAlign: 'center' }}>
+            {(watchingCode && joinedParty?.code === watchingCode) || (mode === 'create' && party)
+              ? 'Solana devnet'
+              : 'Solana devnet · Market data by CoinGecko'}
           </Text>
-        ) : null}
-        <Text style={{ color: C.mute, fontSize: 11, textAlign: 'center' }}>
-          Solana devnet · Market data by CoinGecko
-        </Text>
-      </View>
-    </ScrollView>
+        </View>
+      </ScrollView>
+      {paymentStatus === 'confirmed' && paymentQuote && !sprayModalDismissed ? (
+        <PartyUiSprayAnimation
+          amountNgn={paymentQuote.amount_ngn}
+          key={`${partyJoinSession}:${pendingSignature ?? paymentQuote.quote_id}`}
+          onDone={() => setSprayModalDismissed(true)}
+          onSprayAgain={sprayAgain}
+        />
+      ) : null}
+    </View>
   )
 }
