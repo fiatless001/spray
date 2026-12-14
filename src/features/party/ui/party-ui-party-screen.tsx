@@ -2,9 +2,10 @@ import { useAudioPlayer } from 'expo-audio'
 import * as Linking from 'expo-linking'
 import * as Speech from 'expo-speech'
 import { useEffect, useRef, useState } from 'react'
-import { Animated, Easing, Pressable, Text, Vibration, View } from 'react-native'
+import { Animated, Easing, Text, Vibration, View } from 'react-native'
 
 import { getGifts, type Gift } from '@/features/party/data-access/party-api'
+import { Card, ListRow, SprayColors } from '@/features/shell/ui/shell-ui-components'
 
 const NOTE_COLORS = ['#F3C65D', '#67D4B5', '#FF9B72', '#A9A2F5']
 const NOTE_COUNT = 24
@@ -134,50 +135,56 @@ export function PartyUiPartyScreen({ code }: { code: string }) {
   }, [cheer, code])
 
   const total = gifts.reduce((sum, gift) => sum + gift.amount_ngn, 0)
+  const rankedGuests = leaderboard(gifts)
 
   return (
     <View style={{ gap: 10 }}>
-      <View style={{ backgroundColor: '#0F2A1F', borderRadius: 16, height: STAGE_HEIGHT, overflow: 'hidden' }}>
+      <View style={{ backgroundColor: SprayColors.dark, borderRadius: 24, height: 260, overflow: 'hidden' }}>
         {burst > 0
           ? Array.from({ length: NOTE_COUNT }, (_, index) => <RainNote key={`${burst}-${index}`} index={index} />)
           : null}
         <View style={{ alignItems: 'center', flex: 1, justifyContent: 'center', padding: 16 }}>
-          <Text style={{ color: '#FFFFFF', fontSize: 22, fontWeight: '900', textAlign: 'center' }}>{headline}</Text>
-          <Text style={{ color: '#F3C65D', fontSize: 34, fontWeight: '900', marginTop: 12 }}>{naira(total)}</Text>
-          <Text style={{ color: '#CDE5D8' }}>sprayed so far</Text>
+          <Text style={{ color: '#D6E8DD', fontSize: 13, fontWeight: '700', textAlign: 'center' }}>TOTAL SPRAYED</Text>
+          <Text style={{ color: SprayColors.gold, fontSize: 40, fontWeight: '900', marginTop: 8 }}>{naira(total)}</Text>
+          <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '700', marginTop: 12, textAlign: 'center' }}>
+            {headline}
+          </Text>
         </View>
       </View>
 
       {offline ? <Text style={{ color: '#A12A25' }}>Cannot reach the party service. Retrying...</Text> : null}
 
-      {leaderboard(gifts)
-        .slice(0, 3)
-        .map((guest, index) => (
-          <Text key={guest.name} style={{ color: '#12241C', fontWeight: '800' }}>
-            {index + 1}. {partyTitle(guest.total)} {guest.name}: {naira(guest.total)}
-          </Text>
-        ))}
+      {rankedGuests.length > 0 ? (
+        <Card>
+          <Text style={{ color: SprayColors.text, fontSize: 18, fontWeight: '800' }}>Top supporters</Text>
+          {rankedGuests.slice(0, 3).map((guest, index) => (
+            <ListRow
+              amount={naira(guest.total)}
+              highlighted
+              icon="trophy-outline"
+              key={guest.name}
+              subtitle={`#${index + 1} · ${partyTitle(guest.total)}`}
+              title={guest.name}
+            />
+          ))}
+        </Card>
+      ) : null}
 
       {gifts.length > 0 ? (
-        <View style={{ gap: 8 }}>
-          <Text style={{ color: '#12241C', fontSize: 18, fontWeight: '800' }}>Gift Book</Text>
+        <Card>
+          <Text style={{ color: SprayColors.text, fontSize: 18, fontWeight: '800' }}>Gift Book</Text>
           {[...gifts].reverse().map((gift) => (
-            <Pressable
+            <ListRow
+              amount={naira(gift.amount_ngn)}
+              initial={gift.display_name.slice(0, 1)}
               key={gift.signature}
-              accessibilityRole="link"
               onPress={() => void Linking.openURL(`https://explorer.solana.com/tx/${gift.signature}?cluster=devnet`)}
-              style={{ backgroundColor: '#F4F7F4', borderRadius: 10, padding: 10 }}
-            >
-              <Text style={{ color: '#12241C', fontWeight: '700' }}>
-                {gift.display_name}: {naira(gift.amount_ngn)} ({gift.sol_amount} SOL)
-              </Text>
-              <Text style={{ color: '#617067', fontSize: 12 }}>
-                Worth now: {gift.value_now_ngn === null ? 'unavailable' : naira(gift.value_now_ngn)} · View on Solana
-              </Text>
-            </Pressable>
+              subtitle={`Worth now: ${gift.value_now_ngn === null ? 'unavailable' : naira(gift.value_now_ngn)} · View on Solana`}
+              title={`${gift.display_name} · ${gift.sol_amount} SOL`}
+            />
           ))}
-          <Text style={{ color: '#617067', fontSize: 12 }}>Market data by CoinGecko</Text>
-        </View>
+          <Text style={{ color: SprayColors.muted, fontSize: 12 }}>Market data by CoinGecko</Text>
+        </Card>
       ) : null}
     </View>
   )

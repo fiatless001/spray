@@ -1,12 +1,11 @@
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { Account } from '@wallet-ui/react-native-kit'
-import { Card } from 'heroui-native/card'
 import { Chip } from 'heroui-native/chip'
 import { useToast } from 'heroui-native/toast'
 import { useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 
-import { useTheme } from '@/features/shell/data-access/use-theme'
+import { Card, SprayColors } from '@/features/shell/ui/shell-ui-components'
 import { useGetPrimarySkrDomain } from '@/features/wallet/data-access/use-get-primary-skr-domain'
 import { useHasSeekerGenesisToken } from '@/features/wallet/data-access/use-has-seeker-genesis-token'
 import { ellipsify } from '@/features/wallet/util/ellipsify'
@@ -26,7 +25,6 @@ export function WalletFeatureAccount({
   showDisconnectLabel?: boolean
 }) {
   const label = account.label ?? 'Mobile wallet'
-  const { tintColor } = useTheme()
   const { toast } = useToast()
   const [isDisconnecting, setIsDisconnecting] = useState(false)
   const { data: skrDomain } = useGetPrimarySkrDomain(account.address)
@@ -55,30 +53,47 @@ export function WalletFeatureAccount({
   }
 
   return (
-    <Card className="gap-2 p-5">
-      <View className="flex-row items-center gap-2">
-        <Ionicons color={tintColor} name="wallet-outline" size={22} />
-        <Card.Title className="flex-1 text-xl font-bold">{label}</Card.Title>
+    <Card>
+      <View style={{ alignItems: 'center', flexDirection: 'row', gap: 14 }}>
+        <View
+          style={{
+            alignItems: 'center',
+            backgroundColor: '#E8F1EB',
+            borderRadius: 28,
+            height: 56,
+            justifyContent: 'center',
+            width: 56,
+          }}
+        >
+          <Ionicons color={SprayColors.green} name="person" size={25} />
+        </View>
+        <View style={{ flex: 1, gap: 4 }}>
+          <Text style={{ color: SprayColors.text, fontSize: 18, fontWeight: '800' }}>{label}</Text>
+          <Text selectable style={{ color: SprayColors.muted, fontSize: 12, lineHeight: 18 }}>
+            {showFullAddress
+              ? skrDomain
+                ? `${skrDomain} · ${account.address}`
+                : account.address
+              : skrDomain
+                ? `${skrDomain} · ${ellipsify(account.address)}`
+                : ellipsify(account.address)}
+          </Text>
+        </View>
         <Pressable
           accessibilityLabel="Disconnect wallet"
           accessibilityRole="button"
-          className="flex-row items-center justify-center gap-2 rounded-full"
           disabled={isDisconnecting}
           onPress={() => void handleDisconnect()}
+          style={{ alignItems: 'center', gap: 5, opacity: isDisconnecting ? 0.6 : 1 }}
         >
-          {showDisconnectLabel ? <Text className="font-semibold text-red-600">Disconnect wallet</Text> : null}
-          <Ionicons color={tintColor} name="power" size={18} />
+          {showDisconnectLabel ? (
+            <Text style={{ color: '#A12A25', fontSize: 12, fontWeight: '700' }}>
+              {isDisconnecting ? 'Disconnecting…' : 'Disconnect'}
+            </Text>
+          ) : null}
+          <Ionicons color={SprayColors.green} name="power" size={20} />
         </Pressable>
       </View>
-      <Card.Description className="leading-relaxed" selectable={showFullAddress}>
-        {showFullAddress
-          ? skrDomain
-            ? `${skrDomain} · ${account.address}`
-            : account.address
-          : skrDomain
-            ? `${skrDomain} · ${ellipsify(account.address)}`
-            : ellipsify(account.address)}
-      </Card.Description>
       {isSeekerVerified ? (
         <Chip className="self-start" color="success" size="sm" variant="soft">
           Seeker verified

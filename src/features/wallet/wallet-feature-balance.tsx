@@ -2,10 +2,9 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import type { Lamports } from '@solana/kit'
 import type { SolanaCluster } from '@wallet-ui/react-native-kit'
 import { Account } from '@wallet-ui/react-native-kit'
-import { Card } from 'heroui-native/card'
 import { Pressable, Text, View } from 'react-native'
 
-import { useTheme } from '@/features/shell/data-access/use-theme'
+import { Card as SprayCard, SprayColors } from '@/features/shell/ui/shell-ui-components'
 import { useGetBalance } from '@/features/wallet/data-access/use-get-balance'
 import { formatError } from './util/format-error'
 import { WalletUiStatusAlert } from './ui/wallet-ui-status-alert'
@@ -23,44 +22,64 @@ function formatLamports(lamports: Lamports) {
   return `${whole.toLocaleString()}.${fractionalDisplay} SOL`
 }
 
-export function WalletFeatureBalance({ account, cluster }: { account: Account; cluster?: SolanaCluster }) {
+export function WalletFeatureBalance({
+  account,
+  cluster,
+  variant = 'card',
+}: {
+  account: Account
+  cluster?: SolanaCluster
+  variant?: 'card' | 'hero'
+}) {
   const balance = useGetBalance(account.address, cluster)
-  const { tintColor } = useTheme()
   const value = balance.data?.value
   const balanceText = value !== undefined ? formatLamports(value) : balance.isError ? 'Unable to load' : 'Loading...'
   // A failed refetch keeps the last value, so say so rather than passing it off as current.
   const isStale = value !== undefined && balance.isError
+  const isHero = variant === 'hero'
+  const foreground = isHero ? SprayColors.white : SprayColors.text
+  const secondary = isHero ? '#D6E8DD' : SprayColors.muted
 
   return (
-    <Card className="w-full gap-3 p-4">
-      <Card.Body className="gap-3">
+    <>
+      <SprayCard
+        style={
+          isHero
+            ? {
+                backgroundColor: SprayColors.dark,
+                borderRadius: 24,
+                padding: 22,
+              }
+            : undefined
+        }
+      >
         <View className="gap-1">
-          <View className="flex-row items-center gap-2">
-            <Ionicons color={tintColor} name="cash-outline" size={22} />
-            <Card.Title className="flex-1 text-xl font-bold">
+          <View style={{ alignItems: 'center', flexDirection: 'row', gap: 8 }}>
+            <Ionicons color={isHero ? SprayColors.gold : SprayColors.green} name="wallet-outline" size={20} />
+            <Text style={{ color: foreground, flex: 1, fontSize: 15, fontWeight: '700' }}>
               {cluster?.id === 'solana:devnet' ? 'Devnet SOL balance' : 'Balance'}
-            </Card.Title>
+            </Text>
             <Pressable
               accessibilityLabel="Refresh balance"
               disabled={balance.isFetching}
               onPress={() => void balance.refetch()}
             >
-              <Ionicons color={tintColor} name={balance.isFetching ? 'sync-outline' : 'refresh-outline'} size={20} />
+              <Ionicons
+                color={isHero ? SprayColors.gold : SprayColors.green}
+                name={balance.isFetching ? 'sync-outline' : 'refresh-outline'}
+                size={20}
+              />
             </Pressable>
           </View>
         </View>
         <View className="gap-1">
-          <Text className="text-2xl font-bold text-neutral-900 text-right dark:text-white">{balanceText}</Text>
-          {isStale ? (
-            <Text className="text-right text-sm text-neutral-500 dark:text-neutral-400">
-              Last known value; refresh failed
-            </Text>
-          ) : null}
+          <Text style={{ color: foreground, fontSize: isHero ? 30 : 24, fontWeight: '900' }}>{balanceText}</Text>
+          {isStale ? <Text style={{ color: secondary, fontSize: 12 }}>Last known value; refresh failed</Text> : null}
         </View>
-        {balance.isError ? (
-          <WalletUiStatusAlert description={formatError(balance.error)} status="danger" title="Balance error" />
-        ) : null}
-      </Card.Body>
-    </Card>
+      </SprayCard>
+      {balance.isError ? (
+        <WalletUiStatusAlert description={formatError(balance.error)} status="danger" title="Balance error" />
+      ) : null}
+    </>
   )
 }

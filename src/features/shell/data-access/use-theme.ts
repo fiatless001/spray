@@ -1,17 +1,14 @@
 import * as SystemUI from 'expo-system-ui'
 import { useEffect } from 'react'
-import { Uniwind, useUniwind } from 'uniwind'
+import { Uniwind } from 'uniwind'
 
 export type Theme = 'dark' | 'light' | 'system'
 export type ThemeOption = { label: string; name: Theme }
 
-const ACTIVE_TINT = '#208AEF'
-const BG_DARK = '#000000'
-const BG_LIGHT = '#FFFFFF'
-const FG_DARK = '#FAFAFA'
-const FG_LIGHT = '#111827'
-const MUTED_DARK = '#A3A3A3'
-const MUTED_LIGHT = '#6B7280'
+const ACTIVE_TINT = '#0F5C3A'
+const BG_LIGHT = '#F6F8F7'
+const FG_LIGHT = '#10231A'
+const MUTED_LIGHT = '#66756C'
 
 const themes: ThemeOption[] = [
   { label: 'Dark', name: 'dark' },
@@ -40,30 +37,28 @@ export interface UseThemeResult {
   tintColor: string
 }
 
-export function setTheme(theme: Theme) {
-  Uniwind.setTheme(theme)
+export function setTheme(_theme: Theme) {
+  Uniwind.setTheme('light')
 }
 
 export function useTheme(): UseThemeResult {
-  const { hasAdaptiveThemes, theme } = useUniwind()
-  const isDark = theme === 'dark'
-  const isLight = theme === 'light'
-  const backgroundColor = isLight ? BG_LIGHT : BG_DARK
-  const foregroundColor = isLight ? FG_LIGHT : FG_DARK
-  const mutedColor = isLight ? MUTED_LIGHT : MUTED_DARK
+  const backgroundColor = BG_LIGHT
+  const foregroundColor = FG_LIGHT
+  const mutedColor = MUTED_LIGHT
 
   useEffect(() => {
+    Uniwind.setTheme('light')
     SystemUI.setBackgroundColorAsync(backgroundColor).catch(() => undefined)
   }, [backgroundColor])
 
   return {
-    activeTheme: hasAdaptiveThemes ? 'system' : theme,
+    activeTheme: 'light',
     backgroundColor,
     foregroundColor,
     iconColor: { default: mutedColor, selected: ACTIVE_TINT },
-    indicatorColor: isLight ? '#E6F4FE' : '#102A43',
-    isDark,
-    isLight,
+    indicatorColor: '#E8F1EB',
+    isDark: false,
+    isLight: true,
     mutedColor,
     navigationHeaderOptions: {
       headerShadowVisible: false,
@@ -72,7 +67,7 @@ export function useTheme(): UseThemeResult {
       headerTintColor: ACTIVE_TINT,
       headerTitleStyle: { color: foregroundColor },
     },
-    theme,
+    theme: 'light',
     themes,
     tintColor: ACTIVE_TINT,
   }

@@ -6,7 +6,6 @@ import { Pressable, Text, View } from 'react-native'
 
 import { useTheme } from '@/features/shell/data-access/use-theme'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
-import { ShellUiThemeSwitcher } from '@/features/shell/ui/shell-ui-theme-switcher'
 import packageJson from '../../../package.json'
 
 export function SettingsFeatureEntry() {
@@ -29,7 +28,6 @@ export function SettingsFeatureEntry() {
             </Card>
           </Pressable>
         </Link>
-        <ShellUiThemeSwitcher />
       </View>
       <Text className="w-full py-3 text-center text-muted">{`${appName} v${appVersion}`}</Text>
     </ShellUiPage>

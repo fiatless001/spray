@@ -59,7 +59,7 @@
     ],
     "scheme": "spray",
     "slug": "spray",
-    "userInterfaceStyle": "automatic",
+    "userInterfaceStyle": "light",
     "web": {
       "favicon": "./assets/images/favicon.png",
       "output": "static"
