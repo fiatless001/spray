@@ -218,6 +218,17 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     setPartyJoinSession((current) => current + 1)
   }
 
+  function leaveParty() {
+    setJoinedParty(null)
+    setWatchingCode(null)
+    setAmountNaira('')
+    setPaymentQuote(null)
+    setPendingSignature(null)
+    setPaymentStatus(null)
+    setFeedback(null)
+    setPartyJoinSession((current) => current + 1)
+  }
+
   async function handleSendPayment() {
     if (!joinedParty || !wallet.account || !paymentQuote || isSendingPayment || pendingSignature) return
     if (cluster.id !== 'solana:devnet') {
@@ -280,7 +291,15 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
         </Pressable>
       ) : null}
 
-      {!mode ? (
+      {!wallet.account ? (
+        <View style={card}>
+          <Text style={h}>Welcome to Spray</Text>
+          <Text style={sub}>Connect your wallet to create a party or join the celebration.</Text>
+          <WalletUiConnectButton connect={wallet.connect} size="lg">
+            Connect Wallet
+          </WalletUiConnectButton>
+        </View>
+      ) : !mode ? (
         <>
           <View style={card}>
             <Text style={h}>I’m celebrating</Text>
@@ -293,16 +312,6 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
             <Btn quiet label="Join a party" onPress={() => setMode('join')} />
           </View>
         </>
-      ) : !wallet.account ? (
-        <View style={card}>
-          <Text style={h}>Connect your wallet</Text>
-          <Text style={sub}>
-            {mode === 'create' ? 'Gifts go straight to this wallet.' : 'You will approve each spray from this wallet.'}
-          </Text>
-          <WalletUiConnectButton connect={wallet.connect} size="lg">
-            Connect wallet
-          </WalletUiConnectButton>
-        </View>
       ) : mode === 'create' ? (
         party ? (
           <>
@@ -390,6 +399,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
           <Btn quiet label={watchingCode === joinedParty.code ? 'Hide party screen' : 'Watch party screen'}
             onPress={() => setWatchingCode((current) => (current ? null : joinedParty.code))} />
           {watchingCode === joinedParty.code ? <PartyUiPartyScreen key={joinedParty.code} code={joinedParty.code} /> : null}
+          <Btn quiet label="Leave party" onPress={leaveParty} />
         </>
       )}
 

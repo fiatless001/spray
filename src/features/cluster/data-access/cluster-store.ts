@@ -140,9 +140,7 @@ function normalizeState(value: unknown) {
       url: storedCluster?.url ?? cluster.url,
     })
   })
-  const fallbackCluster = findFallbackCluster(clusters, stored.clusterId)
-
-  return fallbackCluster ? { clusterId: fallbackCluster.id, clusters } : createDefaultState()
+  return { clusterId: DEFAULT_CLUSTER_ID, clusters }
 }
 
 function serializeState(state: ClusterStoreState): StoredClusterState {
