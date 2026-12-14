@@ -86,6 +86,9 @@ def initialize_database() -> None:
         )
 
 
+if os.getenv("DATABASE_URL"):
+    from db import database_connection, initialize_database
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     initialize_database()
