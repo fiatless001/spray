@@ -118,7 +118,7 @@ class JoinPartyRequest(BaseModel):
 class CreatePaymentQuoteRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=40)
     payer_wallet: str = Field(min_length=32, max_length=44)
-    amount_ngn: int = Field(gt=0, le=9_007_199_254_740_991)
+    amount_ngn: int = Field(ge=500, le=9_007_199_254_740_991)
 
 
 class ConfirmPaymentRequest(BaseModel):

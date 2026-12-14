@@ -1,5 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons'
 import type { Lamports } from '@solana/kit'
+import type { SolanaCluster } from '@wallet-ui/react-native-kit'
 import { Account } from '@wallet-ui/react-native-kit'
 import { Card } from 'heroui-native/card'
 import { Pressable, Text, View } from 'react-native'
@@ -22,8 +23,8 @@ function formatLamports(lamports: Lamports) {
   return `${whole.toLocaleString()}.${fractionalDisplay} SOL`
 }
 
-export function WalletFeatureBalance({ account }: { account: Account }) {
-  const balance = useGetBalance(account.address)
+export function WalletFeatureBalance({ account, cluster }: { account: Account; cluster?: SolanaCluster }) {
+  const balance = useGetBalance(account.address, cluster)
   const { tintColor } = useTheme()
   const value = balance.data?.value
   const balanceText = value !== undefined ? formatLamports(value) : balance.isError ? 'Unable to load' : 'Loading...'
@@ -36,7 +37,9 @@ export function WalletFeatureBalance({ account }: { account: Account }) {
         <View className="gap-1">
           <View className="flex-row items-center gap-2">
             <Ionicons color={tintColor} name="cash-outline" size={22} />
-            <Card.Title className="flex-1 text-xl font-bold">Balance</Card.Title>
+            <Card.Title className="flex-1 text-xl font-bold">
+              {cluster?.id === 'solana:devnet' ? 'Devnet SOL balance' : 'Balance'}
+            </Card.Title>
             <Pressable
               accessibilityLabel="Refresh balance"
               disabled={balance.isFetching}

@@ -108,13 +108,13 @@ class PartyApiTests(unittest.TestCase):
             with patch("main.get_sol_ngn_rate", new_callable=AsyncMock, return_value=Decimal("3")):
                 response = client.post(
                     f"/api/parties/{party['code']}/payment-quotes",
-                    json={"display_name": " Ada ", "payer_wallet": payer_wallet, "amount_ngn": 1},
+                    json={"display_name": " Ada ", "payer_wallet": payer_wallet, "amount_ngn": 500},
                 )
 
         self.assertEqual(response.status_code, 201)
         quote = response.json()
-        self.assertEqual(quote["amount_lamports"], "333333334")
-        self.assertEqual(quote["sol_amount"], "0.333333334")
+        self.assertEqual(quote["amount_lamports"], "166666666667")
+        self.assertEqual(quote["sol_amount"], "166.666666667")
         self.assertEqual(quote["rate_ngn_per_sol"], "3")
         self.assertEqual(quote["display_name"], "Ada")
         self.assertEqual(quote["payer_wallet"], payer_wallet)
@@ -141,6 +141,20 @@ class PartyApiTests(unittest.TestCase):
             )
         self.assertEqual(missing_party.status_code, 404)
         self.assertEqual(invalid_wallet.status_code, 422)
+
+    def test_quote_rejects_amount_below_minimum_spray(self) -> None:
+        payer_wallet = encode_base58(bytes(range(33, 65)))
+        with TestClient(app) as client:
+            party = client.post(
+                "/api/parties",
+                json={"celebrant_wallet": encode_base58(bytes(range(1, 33)))},
+            ).json()
+            response = client.post(
+                f"/api/parties/{party['code']}/payment-quotes",
+                json={"display_name": "Ada", "payer_wallet": payer_wallet, "amount_ngn": 499},
+            )
+
+        self.assertEqual(response.status_code, 422)
 
     def test_payment_confirmation_is_idempotent_and_survives_restart(self) -> None:
         celebrant_wallet = encode_base58(bytes(range(1, 33)))

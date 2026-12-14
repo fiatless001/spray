@@ -40,6 +40,15 @@ function AppTabs() {
         }}
       />
       <Tabs.Screen
+        name="profile"
+        options={{
+          tabBarIcon: ({ color, focused, size }) => (
+            <Ionicons color={color as string} name={focused ? 'person' : 'person-outline'} size={size} />
+          ),
+          title: 'Profile',
+        }}
+      />
+      <Tabs.Screen
         name="tools"
         options={{
           href: null,

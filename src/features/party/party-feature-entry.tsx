@@ -147,38 +147,6 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     }
   }
 
-  async function handleCreateQuote() {
-    const amount = Number(amountNaira)
-    if (!joinedParty || !wallet.account || isQuoting || pendingSignature || paymentStatus === 'confirmed') return
-    if (cluster.id !== 'solana:devnet') {
-      setFeedback({ message: 'Select Solana Devnet before requesting a payment quote.', kind: 'error' })
-      return
-    }
-    if (!/^\d+$/.test(amountNaira) || !Number.isSafeInteger(amount) || amount <= 0) {
-      setFeedback({ message: 'Enter a whole naira amount greater than zero.', kind: 'error' })
-      return
-    }
-
-    setIsQuoting(true)
-    setFeedback(null)
-    setPaymentQuote(null)
-    try {
-      const quote = await createPaymentQuote(joinedParty.code, {
-        displayName: joinedParty.display_name,
-        payerWallet: wallet.account.address,
-        amountNgn: amount,
-      })
-      setPaymentQuote(quote)
-    } catch (error) {
-      setFeedback({
-        message: error instanceof Error ? error.message : 'Could not get a payment quote.',
-        kind: 'error',
-      })
-    } finally {
-      setIsQuoting(false)
-    }
-  }
-
   async function handleCheckPayment(signature: string) {
     if (!paymentQuote || isCheckingPayment) return
 
@@ -273,6 +241,56 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
 
   const locked = Boolean(pendingSignature) || paymentStatus === 'confirmed'
   const onDevnet = cluster.id === 'solana:devnet'
+  const payerWallet = wallet.account?.address
+
+  useEffect(() => {
+    let active = true
+    const amount = Number(amountNaira)
+    setIsQuoting(false)
+
+    if (
+      !joinedParty ||
+      !payerWallet ||
+      !onDevnet ||
+      locked ||
+      !/^\d+$/.test(amountNaira) ||
+      !Number.isSafeInteger(amount) ||
+      amount < 500
+    ) {
+      return () => {
+        active = false
+      }
+    }
+
+    const timeout = setTimeout(() => {
+      setIsQuoting(true)
+      setFeedback(null)
+      void createPaymentQuote(joinedParty.code, {
+        displayName: joinedParty.display_name,
+        payerWallet,
+        amountNgn: amount,
+      })
+        .then((quote) => {
+          if (active) setPaymentQuote(quote)
+        })
+        .catch((error: unknown) => {
+          if (active) {
+            setFeedback({
+              message: error instanceof Error ? error.message : 'Could not get a payment quote.',
+              kind: 'error',
+            })
+          }
+        })
+        .finally(() => {
+          if (active) setIsQuoting(false)
+        })
+    }, 700)
+
+    return () => {
+      active = false
+      clearTimeout(timeout)
+    }
+  }, [amountNaira, joinedParty, locked, onDevnet, payerWallet])
 
   return (
     <ScrollView
@@ -363,6 +381,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                 <TextInput keyboardType="number-pad" maxLength={16} placeholder="Amount in naira"
                   placeholderTextColor={C.mute} style={input} value={amountNaira}
                   onChangeText={(value) => { setAmountNaira(value); setPaymentQuote(null) }} />
+                <Text style={{ color: C.mute, fontSize: 13 }}>Minimum spray is ₦500.</Text>
               </>
             ) : null}
             {paymentQuote ? (
@@ -374,10 +393,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                 <Text style={sub}>Live rate by CoinGecko</Text>
               </View>
             ) : null}
-            {!locked && !paymentQuote ? (
-              <Btn disabled={isQuoting || !onDevnet} label={isQuoting ? 'Getting live rate…' : 'Continue'}
-                onPress={() => void handleCreateQuote()} />
-            ) : null}
+            {!locked && !paymentQuote && isQuoting ? <Text style={sub}>Getting live rate…</Text> : null}
             {!locked && paymentQuote ? (
               <Btn disabled={isSendingPayment || !onDevnet || paymentQuote.payer_wallet !== wallet.account.address}
                 label={isSendingPayment ? 'Waiting for wallet…' : `Pay ${paymentQuote.sol_amount} SOL`}

@@ -71,7 +71,7 @@ export function WalletUiConnectButton({
   }
 
   return (
-    <Button size={size} onPress={() => void handleConnect()}>
+    <Button className="bg-[#0F5C3A]" size={size} onPress={() => void handleConnect()}>
       {children}
     </Button>
   )

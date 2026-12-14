@@ -4,7 +4,7 @@ import { Card } from 'heroui-native/card'
 import { Chip } from 'heroui-native/chip'
 import { useToast } from 'heroui-native/toast'
 import { useState } from 'react'
-import { Pressable, View } from 'react-native'
+import { Pressable, Text, View } from 'react-native'
 
 import { useTheme } from '@/features/shell/data-access/use-theme'
 import { useGetPrimarySkrDomain } from '@/features/wallet/data-access/use-get-primary-skr-domain'
@@ -14,7 +14,17 @@ import { formatError } from '@/features/wallet/util/format-error'
 
 const WALLET_DISCONNECT_TOAST_ID = 'wallet-disconnect-error'
 
-export function WalletFeatureAccount({ account, disconnect }: { account: Account; disconnect: () => Promise<void> }) {
+export function WalletFeatureAccount({
+  account,
+  disconnect,
+  showFullAddress = false,
+  showDisconnectLabel = false,
+}: {
+  account: Account
+  disconnect: () => Promise<void>
+  showFullAddress?: boolean
+  showDisconnectLabel?: boolean
+}) {
   const label = account.label ?? 'Mobile wallet'
   const { tintColor } = useTheme()
   const { toast } = useToast()
@@ -52,15 +62,22 @@ export function WalletFeatureAccount({ account, disconnect }: { account: Account
         <Pressable
           accessibilityLabel="Disconnect wallet"
           accessibilityRole="button"
-          className="items-center justify-center rounded-full"
+          className="flex-row items-center justify-center gap-2 rounded-full"
           disabled={isDisconnecting}
           onPress={() => void handleDisconnect()}
         >
+          {showDisconnectLabel ? <Text className="font-semibold text-red-600">Disconnect wallet</Text> : null}
           <Ionicons color={tintColor} name="power" size={18} />
         </Pressable>
       </View>
-      <Card.Description className="leading-relaxed">
-        {skrDomain ? `${skrDomain} · ${ellipsify(account.address)}` : ellipsify(account.address)}
+      <Card.Description className="leading-relaxed" selectable={showFullAddress}>
+        {showFullAddress
+          ? skrDomain
+            ? `${skrDomain} · ${account.address}`
+            : account.address
+          : skrDomain
+            ? `${skrDomain} · ${ellipsify(account.address)}`
+            : ellipsify(account.address)}
       </Card.Description>
       {isSeekerVerified ? (
         <Chip className="self-start" color="success" size="sm" variant="soft">
