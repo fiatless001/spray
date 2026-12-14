@@ -18,6 +18,7 @@ import {
 } from '@/features/party/data-access/party-api'
 import { PartyUiSprayAnimation } from '@/features/party/ui/party-ui-spray-animation'
 import { executePartyPayment } from '@/features/party/util/execute-party-payment'
+import { retryPendingPayments, savePendingPayment } from '@/features/party/util/pending-payment'
 import { WalletUiConnectButton } from '@/features/wallet/ui/wallet-ui-connect-button'
 
 const panelStyle = {
@@ -70,6 +71,9 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   const [isCheckingPayment, setIsCheckingPayment] = useState(false)
   const walletAddress = wallet.account?.address
 
+    useEffect(() => {
+    void retryPendingPayments()
+  }, [])
   useEffect(() => {
     let active = true
 
@@ -235,6 +239,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
         client,
         getTransactionSigner: wallet.getTransactionSigner,
       })
+            savePendingPayment(paymentQuote.quote_id, signature)
       setPendingSignature(signature)
       setPaymentStatus('pending')
       await handleCheckPayment(signature)
