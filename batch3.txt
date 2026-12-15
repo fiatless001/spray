@@ -1,0 +1,235 @@
+﻿
+===== src/features/shell/ui/shell-ui-page.tsx =====
+
+import { ScrollView, View } from 'react-native'
+import { useState, type PropsWithChildren, type ReactNode } from 'react'
+import { cn } from 'heroui-native/utils'
+
+import { SprayColors } from '@/features/shell/ui/shell-ui-components'
+
+type ScrollMode = 'content' | 'always' | 'default'
+
+type ShellUiPageProps = PropsWithChildren<{
+  centered?: boolean
+  contentClassName?: string
+  contentContainerClassName?: string
+  header?: ReactNode
+  scrollMode?: ScrollMode
+}>
+
+export function ShellUiPage({
+  centered,
+  contentClassName,
+  contentContainerClassName,
+  header,
+  scrollMode = 'default',
+  children,
+}: ShellUiPageProps) {
+  const [layoutHeight, setLayoutHeight] = useState(0)
+  const [contentHeight, setContentHeight] = useState(0)
+  const scrollEnabled = scrollMode !== 'content' || contentHeight > layoutHeight
+
+  return (
+    <View className="flex-1" style={{ backgroundColor: SprayColors.background }}>
+      <ScrollView
+        alwaysBounceVertical={scrollMode === 'default'}
+        bounces={scrollMode === 'default'}
+        className="flex-1"
+        onContentSizeChange={(_width, height) => setContentHeight(height)}
+        onLayout={(event) => setLayoutHeight(event.nativeEvent.layout.height)}
+        overScrollMode={scrollMode === 'default' ? 'always' : 'never'}
+        scrollEnabled={scrollEnabled}
+        showsVerticalScrollIndicator={scrollMode !== 'content' || scrollEnabled}
+        style={{ backgroundColor: SprayColors.background }}
+        contentContainerStyle={{ backgroundColor: SprayColors.background, flexGrow: 1, paddingBottom: 20 }}
+        contentContainerClassName={cn(
+          header ? 'px-4 pb-2' : 'gap-6 px-4 py-2',
+          {
+            'flex-grow justify-center ': centered,
+          },
+          contentContainerClassName,
+        )}
+        contentInsetAdjustmentBehavior="automatic"
+      >
+        {header ? (
+          <>
+            <View
+              pointerEvents="none"
+              style={{
+                backgroundColor: SprayColors.green,
+                height: 300,
+                left: -16,
+                position: 'absolute',
+                right: -16,
+                top: -300,
+              }}
+            />
+            <View style={{ marginHorizontal: -16 }}>{header}</View>
+          </>
+        ) : null}
+        <View className={cn('gap-6', contentClassName)} style={header ? { paddingTop: 8 } : undefined}>
+          {children}
+        </View>
+      </ScrollView>
+    </View>
+  )
+}
+
+===== src/features/wallet/wallet-feature-account.tsx =====
+
+import Ionicons from '@expo/vector-icons/Ionicons'
+import { Account } from '@wallet-ui/react-native-kit'
+import { Chip } from 'heroui-native/chip'
+import { useToast } from 'heroui-native/toast'
+import { useState } from 'react'
+import { Pressable, Text, View } from 'react-native'
+
+import { Card, SprayColors } from '@/features/shell/ui/shell-ui-components'
+import { useGetPrimarySkrDomain } from '@/features/wallet/data-access/use-get-primary-skr-domain'
+import { useHasSeekerGenesisToken } from '@/features/wallet/data-access/use-has-seeker-genesis-token'
+import { ellipsify } from '@/features/wallet/util/ellipsify'
+import { formatError } from '@/features/wallet/util/format-error'
+
+const WALLET_DISCONNECT_TOAST_ID = 'wallet-disconnect-error'
+
+function useWalletDisconnect(disconnect: () => Promise<void>) {
+  const { toast } = useToast()
+  const [isDisconnecting, setIsDisconnecting] = useState(false)
+
+  async function handleDisconnect() {
+    if (isDisconnecting) return
+
+    setIsDisconnecting(true)
+    try {
+      toast.hide(WALLET_DISCONNECT_TOAST_ID)
+      await disconnect()
+    } catch (error) {
+      toast.show({
+        description: formatError(error),
+        id: WALLET_DISCONNECT_TOAST_ID,
+        label: 'Could not disconnect wallet',
+        placement: 'bottom',
+        variant: 'danger',
+      })
+    } finally {
+      setIsDisconnecting(false)
+    }
+  }
+
+  return { handleDisconnect, isDisconnecting }
+}
+
+export function WalletFeatureAccount({
+  account,
+  disconnect,
+  profileLayout = false,
+  showFullAddress = false,
+  showDisconnectLabel = false,
+}: {
+  account: Account
+  disconnect: () => Promise<void>
+  profileLayout?: boolean
+  showFullAddress?: boolean
+  showDisconnectLabel?: boolean
+}) {
+  const label = account.label ?? 'Mobile wallet'
+  const { data: skrDomain } = useGetPrimarySkrDomain(account.address)
+  const { data: isSeekerVerified } = useHasSeekerGenesisToken(account.address)
+  const { handleDisconnect, isDisconnecting } = useWalletDisconnect(disconnect)
+
+  return (
+    <Card>
+      <View
+        style={{
+          alignItems: 'center',
+          flexDirection: profileLayout ? 'column' : 'row',
+          gap: 14,
+        }}
+      >
+        <View
+          style={{
+            alignItems: 'center',
+            backgroundColor: '#E8F1EB',
+            borderRadius: profileLayout ? 40 : 28,
+            height: profileLayout ? 80 : 56,
+            justifyContent: 'center',
+            width: profileLayout ? 80 : 56,
+          }}
+        >
+          <Ionicons color={SprayColors.green} name="person" size={profileLayout ? 36 : 25} />
+        </View>
+        <View
+          style={{ alignItems: profileLayout ? 'center' : 'flex-start', flex: profileLayout ? undefined : 1, gap: 4 }}
+        >
+          {profileLayout ? (
+            <Text selectable style={{ color: SprayColors.text, fontSize: 15, fontWeight: '700' }}>
+              {ellipsify(account.address)}
+            </Text>
+          ) : (
+            <>
+              <Text style={{ color: SprayColors.text, fontSize: 18, fontWeight: '800' }}>{label}</Text>
+              <Text selectable style={{ color: SprayColors.muted, fontSize: 12, lineHeight: 18 }}>
+                {showFullAddress
+                  ? skrDomain
+                    ? `${skrDomain} Â· ${account.address}`
+                    : account.address
+                  : skrDomain
+                    ? `${skrDomain} Â· ${ellipsify(account.address)}`
+                    : ellipsify(account.address)}
+              </Text>
+            </>
+          )}
+        </View>
+        {!profileLayout ? (
+          <Pressable
+            accessibilityLabel="Disconnect wallet"
+            accessibilityRole="button"
+            disabled={isDisconnecting}
+            onPress={() => void handleDisconnect()}
+            style={{ alignItems: 'center', gap: 5, opacity: isDisconnecting ? 0.6 : 1 }}
+          >
+            {showDisconnectLabel ? (
+              <Text style={{ color: '#A12A25', fontSize: 12, fontWeight: '700' }}>
+                {isDisconnecting ? 'Disconnectingâ€¦' : 'Disconnect'}
+              </Text>
+            ) : null}
+            <Ionicons color={SprayColors.green} name="power" size={20} />
+          </Pressable>
+        ) : null}
+      </View>
+      {isSeekerVerified ? (
+        <Chip className="self-start" color="success" size="sm" variant="soft">
+          Seeker verified
+        </Chip>
+      ) : null}
+    </Card>
+  )
+}
+
+export function WalletFeatureDisconnectButton({ disconnect }: { disconnect: () => Promise<void> }) {
+  const { handleDisconnect, isDisconnecting } = useWalletDisconnect(disconnect)
+
+  return (
+    <Pressable
+      accessibilityLabel="Disconnect wallet"
+      accessibilityRole="button"
+      disabled={isDisconnecting}
+      onPress={() => void handleDisconnect()}
+      style={{
+        alignItems: 'center',
+        alignSelf: 'stretch',
+        backgroundColor: 'transparent',
+        borderColor: '#A12A25',
+        borderRadius: 16,
+        borderWidth: 1.5,
+        justifyContent: 'center',
+        minHeight: 52,
+        opacity: isDisconnecting ? 0.6 : 1,
+      }}
+    >
+      <Text style={{ color: '#A12A25', fontSize: 15, fontWeight: '800' }}>
+        {isDisconnecting ? 'Disconnectingâ€¦' : 'Disconnect'}
+      </Text>
+    </Pressable>
+  )
+}

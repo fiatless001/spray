@@ -28,6 +28,7 @@ export function ShellUiPage({
 
   return (
     <View className="flex-1" style={{ backgroundColor: SprayColors.background }}>
+      {header ? <View style={{ backgroundColor: SprayColors.background }}>{header}</View> : null}
       <ScrollView
         alwaysBounceVertical={scrollMode === 'default'}
         bounces={scrollMode === 'default'}
@@ -48,23 +49,7 @@ export function ShellUiPage({
         )}
         contentInsetAdjustmentBehavior="automatic"
       >
-        {header ? (
-          <>
-            <View
-              pointerEvents="none"
-              style={{
-                backgroundColor: SprayColors.green,
-                height: 300,
-                left: -16,
-                position: 'absolute',
-                right: -16,
-                top: -300,
-              }}
-            />
-            <View style={{ marginHorizontal: -16 }}>{header}</View>
-          </>
-        ) : null}
-        <View className={cn('gap-6', contentClassName)} style={header ? { paddingTop: 8 } : undefined}>
+        <View className={cn('gap-6', contentClassName)} style={header ? { paddingTop: 16 } : undefined}>
           {children}
         </View>
       </ScrollView>

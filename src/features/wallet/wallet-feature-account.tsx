@@ -2,6 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import { Account } from '@wallet-ui/react-native-kit'
 import { Chip } from 'heroui-native/chip'
 import { useToast } from 'heroui-native/toast'
+import * as Clipboard from 'expo-clipboard'
 import { useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 
@@ -54,9 +55,27 @@ export function WalletFeatureAccount({
   showDisconnectLabel?: boolean
 }) {
   const label = account.label ?? 'Mobile wallet'
+  const { toast } = useToast()
   const { data: skrDomain } = useGetPrimarySkrDomain(account.address)
   const { data: isSeekerVerified } = useHasSeekerGenesisToken(account.address)
   const { handleDisconnect, isDisconnecting } = useWalletDisconnect(disconnect)
+  const [copied, setCopied] = useState(false)
+
+  async function handleCopyAddress() {
+    try {
+      await Clipboard.setStringAsync(account.address)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+      toast.show({ label: 'Address copied', placement: 'bottom', variant: 'success' })
+    } catch (error) {
+      toast.show({
+        description: formatError(error),
+        label: 'Could not copy address',
+        placement: 'bottom',
+        variant: 'danger',
+      })
+    }
+  }
 
   return (
     <Card>
@@ -83,19 +102,33 @@ export function WalletFeatureAccount({
           style={{ alignItems: profileLayout ? 'center' : 'flex-start', flex: profileLayout ? undefined : 1, gap: 4 }}
         >
           {profileLayout ? (
-            <Text selectable style={{ color: SprayColors.text, fontSize: 15, fontWeight: '700' }}>
-              {ellipsify(account.address)}
-            </Text>
+            <View style={{ alignItems: 'center', flexDirection: 'row', gap: 8 }}>
+              <Text selectable style={{ color: SprayColors.text, fontSize: 15, fontWeight: '700' }}>
+                {ellipsify(account.address)}
+              </Text>
+              <Pressable
+                accessibilityLabel="Copy wallet address"
+                accessibilityRole="button"
+                hitSlop={12}
+                onPress={() => void handleCopyAddress()}
+              >
+                <Ionicons
+                  color={SprayColors.green}
+                  name={copied ? 'checkmark-circle' : 'copy-outline'}
+                  size={20}
+                />
+              </Pressable>
+            </View>
           ) : (
             <>
               <Text style={{ color: SprayColors.text, fontSize: 18, fontWeight: '800' }}>{label}</Text>
               <Text selectable style={{ color: SprayColors.muted, fontSize: 12, lineHeight: 18 }}>
                 {showFullAddress
                   ? skrDomain
-                    ? `${skrDomain} · ${account.address}`
+                    ? `${skrDomain} - ${account.address}`
                     : account.address
                   : skrDomain
-                    ? `${skrDomain} · ${ellipsify(account.address)}`
+                    ? `${skrDomain} - ${ellipsify(account.address)}`
                     : ellipsify(account.address)}
               </Text>
             </>
@@ -111,7 +144,7 @@ export function WalletFeatureAccount({
           >
             {showDisconnectLabel ? (
               <Text style={{ color: '#A12A25', fontSize: 12, fontWeight: '700' }}>
-                {isDisconnecting ? 'Disconnecting…' : 'Disconnect'}
+                {isDisconnecting ? 'Disconnecting...' : 'Disconnect'}
               </Text>
             ) : null}
             <Ionicons color={SprayColors.green} name="power" size={20} />
@@ -149,7 +182,7 @@ export function WalletFeatureDisconnectButton({ disconnect }: { disconnect: () =
       }}
     >
       <Text style={{ color: '#A12A25', fontSize: 15, fontWeight: '800' }}>
-        {isDisconnecting ? 'Disconnecting…' : 'Disconnect'}
+        {isDisconnecting ? 'Disconnecting...' : 'Disconnect'}
       </Text>
     </Pressable>
   )
