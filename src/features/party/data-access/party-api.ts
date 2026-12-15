@@ -36,6 +36,20 @@ export interface ConfirmedPayment {
   confirmed_at: string
 }
 
+export interface PartyLeaderboardEntry {
+  rank: number
+  display_name: string
+  total_naira: number
+  spray_count: number
+}
+
+export interface PartyLeaderboard {
+  leaderboard: PartyLeaderboardEntry[]
+  total_sprayed_naira: number
+  wallet_rank: number | null
+  wallet_total_naira: number | null
+}
+
 export interface WalletActivity {
   type: 'spray_sent' | 'spray_received' | 'party_hosted' | 'party_joined'
   timestamp: string
@@ -174,4 +188,10 @@ export interface Gift {
 export async function getGifts(code: string): Promise<Gift[]> {
   const response = await fetch(`${API_URL}/api/parties/${encodeURIComponent(code)}/gifts`)
   return readResponse<Gift[]>(response)
+}
+
+export async function getPartyLeaderboard(code: string, wallet?: string): Promise<PartyLeaderboard> {
+  const query = wallet ? `?wallet=${encodeURIComponent(wallet)}` : ''
+  const response = await fetch(`${API_URL}/api/parties/${encodeURIComponent(code)}/leaderboard${query}`)
+  return readResponse<PartyLeaderboard>(response)
 }

@@ -21,6 +21,7 @@ import {
   endParty,
   getLatestParty,
   getParty,
+  getPartyLeaderboard,
   joinParty,
   type JoinedParty,
   type PaymentQuote,
@@ -324,6 +325,8 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   )
   const [hostedPartyState, setHostedPartyState] = useState<{ walletAddress: string; party: Party | null } | null>(null)
   const [joinedParty, setJoinedParty] = useState<JoinedParty | null>(null)
+  const [guestRank, setGuestRank] = useState<{ rank: number | null; totalNaira: number } | null>(null)
+  const [guestRankError, setGuestRankError] = useState<string | null>(null)
   const [savedJoinedParty, setSavedJoinedParty] = useState<SavedJoinedParty | null>(() => readSavedJoinedParty())
   const [partyCode, setPartyCode] = useState(initialCode ?? '')
   const [displayName, setDisplayName] = useState('')
@@ -517,6 +520,8 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
       setPaymentStatus(null)
       setPartyJoinSession((current) => current + 1)
       setJoinedParty(result)
+      setGuestRank(null)
+      setGuestRankError(null)
       setPartyCode(result.code)
       setDisplayName(result.display_name)
       setFeedback(null)
@@ -530,6 +535,41 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     }
   }
 
+  const joinedPartyCode = joinedParty?.code
+  const loadGuestRank = useCallback(
+    () =>
+      joinedPartyCode && walletAddress ? getPartyLeaderboard(joinedPartyCode, walletAddress) : Promise.resolve(null),
+    [joinedPartyCode, walletAddress],
+  )
+  const updateGuestRank = useCallback((result: NonNullable<Awaited<ReturnType<typeof loadGuestRank>>>) => {
+    setGuestRank({ rank: result.wallet_rank, totalNaira: result.wallet_total_naira ?? 0 })
+    setGuestRankError(null)
+  }, [])
+  const refreshGuestRank = useCallback(async () => {
+    try {
+      const result = await loadGuestRank()
+      if (result) updateGuestRank(result)
+    } catch (error) {
+      setGuestRankError(error instanceof Error ? error.message : 'Could not load your leaderboard rank.')
+    }
+  }, [loadGuestRank, updateGuestRank])
+
+  useEffect(() => {
+    if (!joinedPartyCode || !walletAddress) return
+    let active = true
+    void loadGuestRank()
+      .then((result) => {
+        if (active && result) updateGuestRank(result)
+      })
+      .catch((error: unknown) => {
+        if (active) setGuestRankError(error instanceof Error ? error.message : 'Could not load your leaderboard rank.')
+      })
+
+    return () => {
+      active = false
+    }
+  }, [joinedPartyCode, loadGuestRank, updateGuestRank, walletAddress])
+
   async function handleCheckPayment(signature: string) {
     if (!paymentQuote || isCheckingPayment) return
 
@@ -540,6 +580,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
       if (confirmation.status === 'confirmed') {
         setPaymentStatus('confirmed')
         setSprayModalDismissed(false)
+        await refreshGuestRank()
         setFeedback({ message: 'Payment confirmed on Solana devnet.', kind: 'success' })
       } else {
         setPaymentStatus('pending')
@@ -952,7 +993,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
             <HomeContent
               connected={Boolean(wallet.account)}
               connect={wallet.connect}
-              onViewAllActivity={() => router.push('/activity')}
+              onViewAllActivity={() => router.navigate('/activity')}
               walletAddress={wallet.account?.address ?? null}
               onCreate={() => setMode('create')}
               onJoin={() => {
@@ -1120,6 +1161,26 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                   Spraying {joinedParty.host_name || joinedParty.code}
                 </Text>
                 <Text style={{ color: C.mute, fontSize: 13, textAlign: 'center' }}>Party {joinedParty.code}</Text>
+                <View
+                  style={{
+                    alignSelf: 'center',
+                    backgroundColor: '#E8F1EB',
+                    borderRadius: 20,
+                    paddingHorizontal: 12,
+                    paddingVertical: 7,
+                  }}
+                >
+                  <Text style={{ color: C.green, fontSize: 12, fontWeight: '800' }}>
+                    {guestRank
+                      ? guestRank.rank
+                        ? `You're #${guestRank.rank} · ₦${guestRank.totalNaira.toLocaleString('en-NG')}`
+                        : `You're not ranked · ₦${guestRank.totalNaira.toLocaleString('en-NG')}`
+                      : 'Loading your rank…'}
+                  </Text>
+                </View>
+                {guestRankError ? (
+                  <Text style={{ color: '#A12A25', fontSize: 12, textAlign: 'center' }}>{guestRankError}</Text>
+                ) : null}
                 {!locked ? (
                   <>
                     <Text style={{ color: C.mute, fontSize: 13, fontWeight: '700', textAlign: 'center' }}>

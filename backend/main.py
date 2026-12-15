@@ -299,6 +299,65 @@ async def get_party(code: str) -> dict[str, str | None]:
     return party_response(row)
 
 
+@app.get("/api/parties/{code}/leaderboard")
+async def get_party_leaderboard(
+    code: str,
+    wallet: str | None = Query(default=None, min_length=32, max_length=44),
+) -> dict[str, Any]:
+    normalized_code = normalize_party_code(code)
+    if wallet is not None and not is_solana_address(wallet):
+        raise HTTPException(status_code=422, detail="Enter a valid guest wallet address")
+
+    with database_connection() as connection:
+        party = connection.execute("SELECT 1 FROM parties WHERE code = ?", (normalized_code,)).fetchone()
+        if party is None:
+            raise HTTPException(status_code=404, detail="Party not found")
+        rows = connection.execute(
+            """
+            SELECT q.payer_wallet, MAX(q.display_name) AS display_name,
+                SUM(q.amount_ngn) AS total_naira, COUNT(*) AS spray_count
+            FROM payments p
+            JOIN payment_quotes q ON q.quote_id = p.quote_id
+            WHERE p.status = 'confirmed' AND q.party_code = ?
+            GROUP BY q.payer_wallet
+            """,
+            (normalized_code,),
+        ).fetchall()
+
+    ranked_rows = sorted(rows, key=lambda row: (-row["total_naira"], row["payer_wallet"]))
+    leaderboard = []
+    wallet_rank = None
+    wallet_total_naira = None
+    total_sprayed_naira = 0
+
+    for rank, row in enumerate(ranked_rows, start=1):
+        row_total_naira = int(row["total_naira"])
+        total_sprayed_naira += row_total_naira
+        if wallet is not None and row["payer_wallet"] == wallet:
+            wallet_rank = rank
+            wallet_total_naira = row_total_naira
+        if rank <= 10:
+            display_name = row["display_name"]
+            leaderboard.append(
+                {
+                    "rank": rank,
+                    "display_name": display_name or f"{row['payer_wallet'][:6]}...{row['payer_wallet'][-6:]}",
+                    "total_naira": row_total_naira,
+                    "spray_count": int(row["spray_count"]),
+                }
+            )
+
+    if wallet is not None and wallet_rank is None:
+        wallet_total_naira = 0
+
+    return {
+        "leaderboard": leaderboard,
+        "total_sprayed_naira": total_sprayed_naira,
+        "wallet_rank": wallet_rank,
+        "wallet_total_naira": wallet_total_naira,
+    }
+
+
 @app.post("/api/parties/{code}/end")
 async def end_party(code: str, request: EndPartyRequest) -> dict[str, str | None]:
     normalized_code = normalize_party_code(code)

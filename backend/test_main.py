@@ -140,6 +140,105 @@ class PartyApiTests(unittest.TestCase):
         self.assertEqual(host_activity.json()[1]["type"], "party_hosted")
         self.assertEqual(len(limited_activity.json()), 1)
 
+    def test_leaderboard_aggregates_confirmed_sprays_and_includes_wallet_outside_top_ten(self) -> None:
+        host_wallet = encode_base58(bytes(range(1, 33)))
+        wallets = [encode_base58(bytes([value]) * 32) for value in range(2, 13)]
+
+        with TestClient(app) as client:
+            party = client.post("/api/parties", json={"celebrant_wallet": host_wallet}).json()
+            with main.database_connection() as connection:
+                for index, guest_wallet in enumerate(wallets):
+                    for spray_index, amount in enumerate((500, 500) if index == 0 else (12_000 - index * 1_000,)):
+                        quote_id = f"confirmed-{index}-{spray_index}"
+                        connection.execute(
+                            """
+                            INSERT INTO payment_quotes (
+                                quote_id, party_code, display_name, payer_wallet, celebrant_wallet,
+                                amount_ngn, rate_ngn_per_sol, amount_lamports, created_at, expires_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                quote_id,
+                                party["code"],
+                                "" if index in (0, 1) else f"Guest {index}",
+                                guest_wallet,
+                                host_wallet,
+                                amount,
+                                "2000000",
+                                1,
+                                "2024-01-01T00:00:00Z",
+                                "2024-01-01T00:05:00Z",
+                            ),
+                        )
+                        connection.execute(
+                            "INSERT INTO payments (signature, quote_id, status, confirmed_at) VALUES (?, ?, ?, ?)",
+                            (f"confirmed-signature-{index}-{spray_index}", quote_id, "confirmed", "2024-01-01T00:01:00Z"),
+                        )
+
+                pending_quote_id = "pending-quote"
+                connection.execute(
+                    """
+                    INSERT INTO payment_quotes (
+                        quote_id, party_code, display_name, payer_wallet, celebrant_wallet,
+                        amount_ngn, rate_ngn_per_sol, amount_lamports, created_at, expires_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        pending_quote_id,
+                        party["code"],
+                        "Pending guest",
+                        wallets[0],
+                        host_wallet,
+                        100_000,
+                        "2000000",
+                        1,
+                        "2024-01-01T00:00:00Z",
+                        "2024-01-01T00:05:00Z",
+                    ),
+                )
+                connection.execute(
+                    "INSERT INTO payments (signature, quote_id, status) VALUES (?, ?, ?)",
+                    ("pending-signature", pending_quote_id, "pending"),
+                )
+
+            response = client.get(
+                f"/api/parties/{party['code']}/leaderboard",
+                params={"wallet": wallets[0]},
+            )
+            without_wallet = client.get(f"/api/parties/{party['code']}/leaderboard")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(len(payload["leaderboard"]), 10)
+        self.assertEqual(payload["leaderboard"][0]["rank"], 1)
+        self.assertEqual(payload["leaderboard"][0]["display_name"], f"{wallets[1][:6]}...{wallets[1][-6:]}")
+        self.assertEqual(payload["leaderboard"][0]["total_naira"], 11_000)
+        self.assertEqual(payload["leaderboard"][0]["spray_count"], 1)
+        self.assertEqual(payload["leaderboard"][1]["display_name"], "Guest 2")
+        self.assertEqual(payload["total_sprayed_naira"], 66_000)
+        self.assertEqual(payload["wallet_rank"], 11)
+        self.assertEqual(payload["wallet_total_naira"], 1_000)
+        self.assertNotIn(wallets[0], [row["display_name"] for row in payload["leaderboard"]])
+        self.assertEqual(without_wallet.json()["wallet_rank"], None)
+        self.assertEqual(without_wallet.json()["wallet_total_naira"], None)
+
+    def test_leaderboard_returns_empty_state_and_rejects_invalid_wallet(self) -> None:
+        host_wallet = encode_base58(bytes(range(1, 33)))
+        with TestClient(app) as client:
+            party = client.post("/api/parties", json={"celebrant_wallet": host_wallet}).json()
+            empty = client.get(f"/api/parties/{party['code']}/leaderboard")
+            unknown_party = client.get("/api/parties/234567/leaderboard")
+            invalid_wallet = client.get(
+                f"/api/parties/{party['code']}/leaderboard",
+                params={"wallet": "not-a-wallet"},
+            )
+
+        self.assertEqual(empty.status_code, 200)
+        self.assertEqual(empty.json()["leaderboard"], [])
+        self.assertEqual(empty.json()["total_sprayed_naira"], 0)
+        self.assertEqual(unknown_party.status_code, 404)
+        self.assertEqual(invalid_wallet.status_code, 422)
+
     def test_startup_migrates_existing_party_table(self) -> None:
         wallet = "11111111111111111111111111111111"
         connection = sqlite3.connect(self.database_path)

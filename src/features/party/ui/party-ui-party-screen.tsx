@@ -1,24 +1,26 @@
 import { useAudioPlayer } from 'expo-audio'
 import * as Linking from 'expo-linking'
 import * as Speech from 'expo-speech'
-import { useEffect, useRef, useState } from 'react'
-import { Animated, Easing, Modal, Text, Vibration, View, useWindowDimensions } from 'react-native'
+import { useFocusEffect } from 'expo-router'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Animated, Easing, Modal, Pressable, Text, Vibration, View, useWindowDimensions } from 'react-native'
 
-import { getGifts, type Gift } from '@/features/party/data-access/party-api'
+import {
+  getGifts,
+  getPartyLeaderboard,
+  type Gift,
+  type PartyLeaderboardEntry,
+} from '@/features/party/data-access/party-api'
 import { Card, ListRow, SprayColors } from '@/features/shell/ui/shell-ui-components'
 import { PartyUiSprayNote } from '@/features/party/ui/party-ui-spray-note'
 
 const NOTE_COUNT = 24
 const POLL_MS = 3000
+const LEADERBOARD_POLL_MS = 10000
+type PartyScreenTab = 'leaderboard' | 'gift-book'
 
 function naira(value: number) {
   return `₦${value.toLocaleString('en-NG')}`
-}
-
-function partyTitle(total: number) {
-  if (total >= 50000) return 'Odogwu'
-  if (total >= 10000) return 'Chairman'
-  return 'Big Boss'
 }
 
 function leaderboard(gifts: Gift[]) {
@@ -83,12 +85,48 @@ export function PartyUiPartyScreen({ code }: { code: string }) {
   const cheer = useAudioPlayer(require('../../../../assets/sounds/spray-all.wav'))
   const { height, width } = useWindowDimensions()
   const [gifts, setGifts] = useState<Gift[]>([])
+  const [leaderboardEntries, setLeaderboardEntries] = useState<PartyLeaderboardEntry[] | null>(null)
+  const [leaderboardOffline, setLeaderboardOffline] = useState(false)
+  const [selectedTab, setSelectedTab] = useState<PartyScreenTab>('leaderboard')
   const [headline, setHeadline] = useState('Waiting for the first spray...')
   const [burst, setBurst] = useState(0)
   const [rainAmountNgn, setRainAmountNgn] = useState(0)
   const [offline, setOffline] = useState(false)
   const seen = useRef<Set<string> | null>(null)
   const leader = useRef<string | null>(null)
+  const leaderboardActive = useRef(false)
+
+  const refreshLeaderboard = useCallback(async () => {
+    try {
+      const result = await getPartyLeaderboard(code)
+      if (!leaderboardActive.current) return
+      setLeaderboardEntries(result.leaderboard)
+      setLeaderboardOffline(false)
+    } catch {
+      if (leaderboardActive.current) setLeaderboardOffline(true)
+    }
+  }, [code])
+
+  useFocusEffect(
+    useCallback(() => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+
+      leaderboardActive.current = true
+
+      async function pollLeaderboard() {
+        await refreshLeaderboard()
+        if (leaderboardActive.current) {
+          timer = setTimeout(() => void pollLeaderboard(), LEADERBOARD_POLL_MS)
+        }
+      }
+
+      void pollLeaderboard()
+      return () => {
+        leaderboardActive.current = false
+        if (timer) clearTimeout(timer)
+      }
+    }, [refreshLeaderboard]),
+  )
 
   useEffect(() => {
     if (burst === 0) return
@@ -113,6 +151,7 @@ export function PartyUiPartyScreen({ code }: { code: string }) {
         seen.current = new Set(latest.map((gift) => gift.signature))
 
         if (fresh.length > 0) {
+          void refreshLeaderboard()
           const top = leaderboard(latest)[0]
           const newLeader = leader.current !== null && leader.current !== top.name
           leader.current = top.name
@@ -148,10 +187,9 @@ export function PartyUiPartyScreen({ code }: { code: string }) {
       if (timer) clearTimeout(timer)
       void Speech.stop()
     }
-  }, [cheer, code])
+  }, [cheer, code, refreshLeaderboard])
 
   const total = gifts.reduce((sum, gift) => sum + gift.amount_ngn, 0)
-  const rankedGuests = leaderboard(gifts)
 
   return (
     <>
@@ -172,37 +210,134 @@ export function PartyUiPartyScreen({ code }: { code: string }) {
 
         {offline ? <Text style={{ color: '#A12A25' }}>Cannot reach the party service. Retrying...</Text> : null}
 
-        {rankedGuests.length > 0 ? (
-          <Card>
-            <Text style={{ color: SprayColors.text, fontSize: 18, fontWeight: '800' }}>Top supporters</Text>
-            {rankedGuests.slice(0, 3).map((guest, index) => (
-              <ListRow
-                amount={naira(guest.total)}
-                highlighted
-                icon="trophy-outline"
-                key={guest.name}
-                subtitle={`#${index + 1} · ${partyTitle(guest.total)}`}
-                title={guest.name}
-              />
-            ))}
-          </Card>
-        ) : null}
-
-        {gifts.length > 0 ? (
-          <Card>
-            <Text style={{ color: SprayColors.text, fontSize: 18, fontWeight: '800' }}>Gift Book</Text>
-            {[...gifts].reverse().map((gift) => (
-              <ListRow
-                amount={naira(gift.amount_ngn)}
-                initial={gift.display_name.slice(0, 1)}
-                key={gift.signature}
-                onPress={() => void Linking.openURL(`https://explorer.solana.com/tx/${gift.signature}?cluster=devnet`)}
-                subtitle={`${Number(gift.sol_amount).toFixed(4)} SOL · View on Solana`}
-                title={gift.display_name}
-              />
-            ))}
-          </Card>
-        ) : null}
+        <Card>
+          <View
+            style={{
+              backgroundColor: '#E8F1EB',
+              borderRadius: 16,
+              flexDirection: 'row',
+              gap: 4,
+              padding: 4,
+            }}
+          >
+            {(
+              [
+                ['leaderboard', 'Leaderboard'],
+                ['gift-book', 'Gift Book'],
+              ] as const
+            ).map(([tab, label]) => {
+              const selected = selectedTab === tab
+              return (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  key={tab}
+                  onPress={() => setSelectedTab(tab)}
+                  style={{
+                    alignItems: 'center',
+                    backgroundColor: selected ? SprayColors.green : 'transparent',
+                    borderRadius: 12,
+                    flex: 1,
+                    justifyContent: 'center',
+                    minHeight: 42,
+                    paddingHorizontal: 8,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: selected ? SprayColors.gold : SprayColors.green,
+                      fontSize: 14,
+                      fontWeight: '800',
+                    }}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              )
+            })}
+          </View>
+          {selectedTab === 'leaderboard' ? (
+            leaderboardEntries === null ? (
+              <Text style={{ color: leaderboardOffline ? '#A12A25' : SprayColors.muted, fontSize: 14 }}>
+                {leaderboardOffline ? 'Cannot load the leaderboard. Retrying...' : 'Loading leaderboard...'}
+              </Text>
+            ) : leaderboardEntries.length === 0 ? (
+              <Text style={{ color: SprayColors.muted, fontSize: 14 }}>No sprays yet</Text>
+            ) : (
+              leaderboardEntries.map((guest) => (
+                <View
+                  key={guest.rank}
+                  style={{
+                    alignItems: 'center',
+                    backgroundColor: SprayColors.white,
+                    borderColor: '#E5ECE7',
+                    borderRadius: 16,
+                    borderWidth: 1,
+                    elevation: 2,
+                    flexDirection: 'row',
+                    gap: 12,
+                    minHeight: 68,
+                    paddingHorizontal: 14,
+                    paddingVertical: 10,
+                    shadowColor: SprayColors.dark,
+                    shadowOffset: { height: 3, width: 0 },
+                    shadowOpacity: 0.07,
+                    shadowRadius: 8,
+                  }}
+                >
+                  <View
+                    style={{
+                      alignItems: 'center',
+                      backgroundColor: guest.rank === 1 ? '#F6E5B6' : '#E8F1EB',
+                      borderRadius: 20,
+                      height: 38,
+                      justifyContent: 'center',
+                      width: 38,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: guest.rank === 1 ? '#785A13' : SprayColors.green,
+                        fontSize: 14,
+                        fontWeight: '900',
+                      }}
+                    >
+                      {guest.rank}
+                    </Text>
+                  </View>
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <Text numberOfLines={1} style={{ color: SprayColors.text, fontSize: 15, fontWeight: '800' }}>
+                      {guest.display_name}
+                    </Text>
+                    <Text style={{ color: SprayColors.muted, fontSize: 12 }}>
+                      {guest.spray_count} {guest.spray_count === 1 ? 'spray' : 'sprays'}
+                    </Text>
+                  </View>
+                  <Text style={{ color: SprayColors.green, fontSize: 14, fontWeight: '900' }}>
+                    {naira(guest.total_naira)}
+                  </Text>
+                </View>
+              ))
+            )
+          ) : gifts.length === 0 ? (
+            <Text style={{ color: SprayColors.muted, fontSize: 14 }}>No sprays yet</Text>
+          ) : (
+            [...gifts]
+              .reverse()
+              .map((gift) => (
+                <ListRow
+                  amount={naira(gift.amount_ngn)}
+                  initial={gift.display_name.slice(0, 1)}
+                  key={gift.signature}
+                  onPress={() =>
+                    void Linking.openURL(`https://explorer.solana.com/tx/${gift.signature}?cluster=devnet`)
+                  }
+                  subtitle={`${Number(gift.sol_amount).toFixed(4)} SOL · View on Solana`}
+                  title={gift.display_name}
+                />
+              ))
+          )}
+        </Card>
         <Text style={{ color: SprayColors.muted, fontSize: 12 }}>Market data by CoinGecko</Text>
       </View>
 

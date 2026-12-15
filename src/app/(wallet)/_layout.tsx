@@ -28,20 +28,6 @@ export default function WalletLayout() {
           title: 'Spray',
         }}
       />
-      <Stack.Screen
-        name="activity"
-        options={{
-          headerTitle: () => (
-            <ShellUiHeaderTitle
-              foregroundColor={foregroundColor}
-              icon="time-outline"
-              tintColor={tintColor}
-              title="Activity"
-            />
-          ),
-          title: 'Activity',
-        }}
-      />
       <Stack.Screen name="join/[code]" options={{ headerShown: false }} />
     </Stack>
   )
