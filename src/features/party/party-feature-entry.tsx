@@ -5,8 +5,8 @@ import * as Clipboard from 'expo-clipboard'
 import * as Linking from 'expo-linking'
 import { useRouter } from 'expo-router'
 import { createMMKV } from 'react-native-mmkv'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Image, Modal, Pressable, ScrollView, Share, Text, View } from 'react-native'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Alert, Image, Modal, Pressable, ScrollView, Share, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { useAppCluster } from '@/features/cluster/data-access/cluster-provider'
@@ -16,7 +16,9 @@ import {
   confirmPayment,
   createPaymentQuote,
   createParty,
+  endParty,
   getLatestParty,
+  getParty,
   joinParty,
   type JoinedParty,
   type PaymentQuote,
@@ -151,18 +153,13 @@ function HomeContent({
         </View>
       ) : null}
       <View style={{ flexDirection: 'row', gap: 14 }}>
-        <Pressable
-          accessibilityRole="button"
-          onPress={onCreate}
+        <View
           style={{
             backgroundColor: SprayColors.dark,
             borderRadius: 22,
             flex: 1,
-            gap: 16,
-            justifyContent: 'space-between',
-            minHeight: 176,
+            height: 176,
             overflow: 'hidden',
-            padding: 18,
           }}
         >
           <View
@@ -178,136 +175,120 @@ function HomeContent({
               width: 180,
             }}
           />
-          <Ionicons color={C.gold} name="sparkles-outline" size={28} />
-          <View style={{ gap: 5 }}>
-            <Text style={{ color: SprayColors.white, fontSize: 18, fontWeight: '900' }}>Host a party</Text>
-            <Text style={{ color: '#D6E8DD', fontSize: 12, lineHeight: 17 }}>Create a celebration</Text>
-          </View>
-          <Ionicons color="#D6E8DD" name="arrow-forward" size={18} />
-        </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={partyRole === 'Hosting' ? onOpenParty : onCreate}
+            style={{
+              flex: 1,
+              justifyContent: 'space-between',
+              padding: 18,
+            }}
+          >
+            <Ionicons color={C.gold} name="sparkles-outline" size={28} />
+            <View style={{ gap: 5 }}>
+              {partyRole === 'Hosting' ? (
+                <Text
+                  style={{
+                    alignSelf: 'flex-start',
+                    backgroundColor: '#1C704B',
+                    borderRadius: 10,
+                    color: '#E9F4EC',
+                    fontSize: 10,
+                    fontWeight: '800',
+                    overflow: 'hidden',
+                    paddingHorizontal: 8,
+                    paddingVertical: 4,
+                  }}
+                >
+                  Live
+                </Text>
+              ) : null}
+              <Text
+                style={{
+                  color: SprayColors.white,
+                  fontSize: partyRole === 'Hosting' ? 13 : 18,
+                  fontWeight: '900',
+                  lineHeight: partyRole === 'Hosting' ? 16 : undefined,
+                }}
+              >
+                {partyRole === 'Hosting' ? "You're hosting" : 'Host a party'}
+              </Text>
+              <Text
+                numberOfLines={1}
+                style={{
+                  color: '#D6E8DD',
+                  fontSize: partyRole === 'Hosting' ? 19 : 12,
+                  fontWeight: partyRole === 'Hosting' ? '900' : '400',
+                  lineHeight: partyRole === 'Hosting' ? 23 : 17,
+                }}
+              >
+                {partyRole === 'Hosting' && party ? party.party_name || party.code : 'Create a celebration'}
+              </Text>
+            </View>
+            <View style={{ alignItems: 'flex-end' }}>
+              <Ionicons color="#D6E8DD" name="arrow-forward" size={18} />
+            </View>
+          </Pressable>
+          {partyRole === 'Hosting' ? (
+            <Pressable
+              accessibilityLabel="Share party"
+              accessibilityRole="button"
+              onPress={onShareParty}
+              style={{
+                alignItems: 'center',
+                backgroundColor: '#1C704B',
+                borderRadius: 18,
+                height: 36,
+                justifyContent: 'center',
+                position: 'absolute',
+                right: 12,
+                top: 12,
+                width: 36,
+                zIndex: 1,
+              }}
+            >
+              <Ionicons color={SprayColors.white} name="share-outline" size={17} />
+            </Pressable>
+          ) : null}
+        </View>
         <Pressable
           accessibilityRole="button"
-          onPress={onJoin}
+          onPress={partyRole === 'Joined' ? onOpenParty : onJoin}
           style={{
-            backgroundColor: SprayColors.white,
-            borderColor: '#E8EEE9',
+            backgroundColor: '#F6E3A1',
             borderRadius: 22,
-            borderWidth: 1,
             flex: 1,
-            gap: 16,
+            height: 176,
             justifyContent: 'space-between',
-            minHeight: 176,
             overflow: 'hidden',
             padding: 18,
           }}
         >
           <View
-            pointerEvents="none"
             style={{
-              backgroundColor: C.gold,
-              borderBottomLeftRadius: 30,
-              height: 94,
-              opacity: 0.62,
-              position: 'absolute',
-              right: -28,
-              top: -36,
-              transform: [{ rotate: '30deg' }],
-              width: 76,
+              alignItems: 'center',
+              backgroundColor: SprayColors.green,
+              borderRadius: 22,
+              height: 44,
+              justifyContent: 'center',
+              width: 44,
             }}
-          />
-          <Ionicons color={SprayColors.green} name="people-outline" size={28} />
-          <View style={{ gap: 5 }}>
-            <Text style={{ color: C.ink, fontSize: 18, fontWeight: '900' }}>Join a party</Text>
-            <Text style={{ color: C.mute, fontSize: 12, lineHeight: 17 }}>Enter a party code</Text>
+          >
+            <Ionicons color={SprayColors.white} name="people-outline" size={24} />
           </View>
-          <Ionicons color={SprayColors.green} name="arrow-forward" size={18} />
+          <View style={{ gap: 5 }}>
+            <Text style={{ color: SprayColors.dark, fontSize: 18, fontWeight: '900' }}>
+              {partyRole === 'Joined' ? "You're at" : 'Join a party'}
+            </Text>
+            <Text numberOfLines={1} style={{ color: SprayColors.dark, fontSize: 12, lineHeight: 17 }}>
+              {partyRole === 'Joined' && party ? party.party_name || party.code : 'Enter a party code'}
+            </Text>
+          </View>
+          <View style={{ alignItems: 'flex-end' }}>
+            <Ionicons color={SprayColors.dark} name="arrow-forward" size={18} />
+          </View>
         </Pressable>
       </View>
-      {party ? (
-        <View
-          style={{
-            backgroundColor: SprayColors.white,
-            borderColor: '#E5ECE7',
-            borderRadius: 20,
-            borderWidth: 1,
-            gap: 16,
-            padding: 18,
-          }}
-        >
-          <View style={{ alignItems: 'center', flexDirection: 'row', gap: 12 }}>
-            <View
-              style={{
-                alignItems: 'center',
-                backgroundColor: '#E8F1EB',
-                borderRadius: 23,
-                height: 46,
-                justifyContent: 'center',
-                width: 46,
-              }}
-            >
-              <Ionicons color={SprayColors.green} name="people-outline" size={22} />
-            </View>
-            <View style={{ flex: 1, gap: 4 }}>
-              <Text style={{ color: C.ink, fontSize: 17, fontWeight: '900' }}>Active party</Text>
-              <Text style={{ color: C.mute, fontSize: 12 }}>Party code</Text>
-            </View>
-            <Text
-              style={{
-                backgroundColor: '#E8F1EB',
-                borderRadius: 16,
-                color: C.green,
-                fontSize: 11,
-                fontWeight: '800',
-                overflow: 'hidden',
-                paddingHorizontal: 10,
-                paddingVertical: 6,
-              }}
-            >
-              {partyRole}
-            </Text>
-            <Text style={{ color: C.green, fontSize: 18, fontWeight: '900', letterSpacing: 2 }}>{party.code}</Text>
-          </View>
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            <Pressable
-              accessibilityRole="button"
-              onPress={onShareParty}
-              style={{
-                alignItems: 'center',
-                borderColor: '#C9D8CE',
-                borderRadius: 13,
-                borderWidth: 1,
-                flex: 1,
-                flexDirection: 'row',
-                gap: 7,
-                justifyContent: 'center',
-                minHeight: 46,
-              }}
-            >
-              <Ionicons color={SprayColors.green} name="share-outline" size={18} />
-              <Text style={{ color: C.green, fontSize: 14, fontWeight: '800' }}>Share</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              onPress={onOpenParty}
-              style={{
-                alignItems: 'center',
-                backgroundColor: SprayColors.green,
-                borderRadius: 13,
-                flex: 1,
-                flexDirection: 'row',
-                gap: 7,
-                justifyContent: 'center',
-                minHeight: 46,
-              }}
-            >
-              <Text style={{ color: SprayColors.white, fontSize: 14, fontWeight: '800' }}>
-                {partyRole === 'Joined' ? 'Rejoin' : 'Open'}
-              </Text>
-              <Ionicons color={SprayColors.white} name="arrow-forward" size={17} />
-            </Pressable>
-          </View>
-        </View>
-      ) : null}
       <Text style={{ color: C.mute, fontSize: 11, paddingBottom: 4, textAlign: 'center' }}>
         Market data by CoinGecko
       </Text>
@@ -338,6 +319,8 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   const [savedJoinedParty, setSavedJoinedParty] = useState<SavedJoinedParty | null>(() => readSavedJoinedParty())
   const [partyCode, setPartyCode] = useState(initialCode ?? '')
   const [displayName, setDisplayName] = useState('')
+  const [hostName, setHostName] = useState('')
+  const [partyName, setPartyName] = useState('')
   const [amountNaira, setAmountNaira] = useState('')
   const [paymentQuote, setPaymentQuote] = useState<PaymentQuote | null>(null)
   const [pendingSignature, setPendingSignature] = useState<string | null>(null)
@@ -346,6 +329,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   const [partyJoinSession, setPartyJoinSession] = useState(0)
   const [feedback, setFeedback] = useState<{ message: string; kind: 'error' | 'success' } | null>(null)
   const [isCreating, setIsCreating] = useState(false)
+  const [isEnding, setIsEnding] = useState(false)
   const [isJoining, setIsJoining] = useState(false)
   const [isQuoting, setIsQuoting] = useState(false)
   const [isSendingPayment, setIsSendingPayment] = useState(false)
@@ -391,16 +375,25 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   }, [joinOnly, walletAddress])
 
   const party = walletAddress && hostedPartyState?.walletAddress === walletAddress ? hostedPartyState.party : null
+  const guestParty = walletAddress && savedJoinedParty?.walletAddress === walletAddress ? savedJoinedParty.party : null
+  const guestPartyCode = guestParty?.code
   const isPartyLoading = Boolean(walletAddress && !joinOnly && hostedPartyState?.walletAddress !== walletAddress)
   const joinUrl = useMemo(() => (party ? Linking.createURL(`/join/${party.code}`) : ''), [party])
 
   async function handleCreateParty() {
     if (!walletAddress || isCreating) return
 
+    const normalizedHostName = hostName.trim()
+    const normalizedPartyName = partyName.trim()
+    if (!normalizedHostName || !normalizedPartyName) {
+      setFeedback({ message: 'Enter your name and a party name.', kind: 'error' })
+      return
+    }
+
     setIsCreating(true)
     setFeedback(null)
     try {
-      const createdParty = await createParty(walletAddress)
+      const createdParty = await createParty(walletAddress, normalizedHostName, normalizedPartyName)
       setHostedPartyState({ walletAddress, party: createdParty })
       setFeedback({ message: 'Your party is ready. Share the QR or short code with your guests.', kind: 'success' })
     } catch (error) {
@@ -411,6 +404,33 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     } finally {
       setIsCreating(false)
     }
+  }
+
+  async function confirmEndParty() {
+    if (!party || !walletAddress || isEnding) return
+
+    setIsEnding(true)
+    setFeedback(null)
+    try {
+      await endParty(party.code, walletAddress)
+      setHostedPartyState({ walletAddress, party: null })
+      setWatchingCode(null)
+      setMode(null)
+    } catch (error) {
+      setFeedback({
+        message: error instanceof Error ? error.message : 'Could not end the party.',
+        kind: 'error',
+      })
+    } finally {
+      setIsEnding(false)
+    }
+  }
+
+  function handleEndParty() {
+    Alert.alert('End party?', 'Guests will no longer be able to join or spray at this party.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'End party', style: 'destructive', onPress: () => void confirmEndParty() },
+    ])
   }
 
   async function handleShareCode(code: string) {
@@ -543,20 +563,59 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     setPartyJoinSession((current) => current + 1)
   }
 
-  function leaveParty() {
-    partySessionStorage.remove(SAVED_JOINED_PARTY_KEY)
-    setSavedJoinedParty(null)
-    setJoinedParty(null)
-    setWatchingCode(null)
-    setPartyCode('')
-    setDisplayName('')
-    setAmountNaira('')
-    setPaymentQuote(null)
-    setPendingSignature(null)
-    setPaymentStatus(null)
-    setFeedback(null)
-    setPartyJoinSession((current) => current + 1)
-  }
+  const leaveParty = useCallback(
+    (message?: string) => {
+      partySessionStorage.remove(SAVED_JOINED_PARTY_KEY)
+      setSavedJoinedParty(null)
+      setJoinedParty(null)
+      setWatchingCode(null)
+      setPartyCode('')
+      setDisplayName('')
+      setAmountNaira('')
+      setPaymentQuote(null)
+      setPendingSignature(null)
+      setPaymentStatus(null)
+      setFeedback(message ? { message, kind: 'success' } : null)
+      setPartyJoinSession((current) => current + 1)
+      if (joinOnly) router.replace('/')
+      else setMode(null)
+    },
+    [joinOnly, router],
+  )
+
+  useEffect(() => {
+    if (!guestPartyCode) return
+
+    const code = guestPartyCode
+    let active = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    async function checkPartyStatus() {
+      try {
+        const latestParty = await getParty(code)
+        if (!active) return
+        if (latestParty.ended_at) {
+          leaveParty('This party has ended')
+          return
+        }
+      } catch (error) {
+        if (active) {
+          setFeedback({
+            message: error instanceof Error ? error.message : 'Could not check the party status.',
+            kind: 'error',
+          })
+        }
+      }
+
+      if (active) timer = setTimeout(() => void checkPartyStatus(), 3000)
+    }
+
+    void checkPartyStatus()
+    return () => {
+      active = false
+      if (timer) clearTimeout(timer)
+    }
+  }, [guestPartyCode, leaveParty])
 
   async function handleSendPayment() {
     if (!joinedParty || !wallet.account || !paymentQuote || isSendingPayment || pendingSignature) return
@@ -630,7 +689,6 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
       ? (Number(guestBalance.data.value) / Number(LAMPORTS_PER_SOL)) * rateForBalance
       : undefined
   const isUnderfunded = balanceValueNgn !== undefined && Number.isFinite(balanceValueNgn) && balanceValueNgn < 500
-  const guestParty = walletAddress && savedJoinedParty?.walletAddress === walletAddress ? savedJoinedParty.party : null
   const activeParty = party ?? guestParty
   const partyRole = party ? 'Hosting' : guestParty ? 'Joined' : null
   const quoteAmount = Number(amountNaira)
@@ -856,7 +914,9 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                 setMode('join')
               }}
               onOpenParty={() => {
-                if (guestParty) {
+                if (party) {
+                  setMode('create')
+                } else if (guestParty) {
                   setJoinedParty(guestParty)
                   setPartyCode(guestParty.code)
                   setDisplayName(guestParty.display_name)
@@ -905,6 +965,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                   onPress={() => setWatchingCode((current) => (current === party.code ? null : party.code))}
                   quiet={watchingCode !== party.code}
                 />
+                <Btn disabled={isEnding} label={isEnding ? 'Ending…' : 'End party'} onPress={handleEndParty} quiet />
                 {watchingCode === party.code ? <PartyUiPartyScreen key={party.code} code={party.code} /> : null}
               </>
             ) : (
@@ -913,8 +974,24 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                 <Text style={{ color: C.mute, fontSize: 14, lineHeight: 20 }}>
                   Wallet {shortAddress(wallet.account.address)}
                 </Text>
+                <Input
+                  autoCapitalize="words"
+                  autoCorrect={false}
+                  maxLength={40}
+                  onChangeText={setHostName}
+                  placeholder="Your name"
+                  value={hostName}
+                />
+                <Input
+                  autoCapitalize="words"
+                  autoCorrect={false}
+                  maxLength={40}
+                  onChangeText={setPartyName}
+                  placeholder="Party name"
+                  value={partyName}
+                />
                 <Btn
-                  disabled={isCreating || isPartyLoading}
+                  disabled={isCreating || isPartyLoading || !hostName.trim() || !partyName.trim()}
                   label={isPartyLoading ? 'Loading…' : isCreating ? 'Creating…' : 'Create party'}
                   onPress={() => void handleCreateParty()}
                 />
@@ -994,7 +1071,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
               ) : null}
               <Card>
                 <Text style={{ color: C.ink, fontSize: 22, fontWeight: '800', textAlign: 'center' }}>
-                  To: {shortAddress(joinedParty.celebrant_wallet)}
+                  Spraying {joinedParty.host_name || joinedParty.code}
                 </Text>
                 <Text style={{ color: C.mute, fontSize: 13, textAlign: 'center' }}>Party {joinedParty.code}</Text>
                 {!locked ? (
@@ -1086,13 +1163,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
               {!onDevnet ? (
                 <Text style={{ color: '#A12A25', textAlign: 'center' }}>Choose Devnet in Settings to pay.</Text>
               ) : null}
-              <View style={{ flexDirection: 'row', gap: 24, justifyContent: 'center' }}>
-                <Pressable accessibilityRole="button" onPress={leaveParty} style={{ paddingVertical: 8 }}>
-                  <Text style={{ color: C.green, fontSize: 12, fontWeight: '700', textDecorationLine: 'underline' }}>
-                    Leave party
-                  </Text>
-                </Pressable>
-              </View>
+              <Btn label="Leave party" onPress={() => leaveParty()} quiet />
             </>
           )}
 

@@ -2,6 +2,9 @@ export interface Party {
   code: string
   celebrant_wallet: string
   created_at: string
+  host_name?: string | null
+  party_name?: string | null
+  ended_at?: string | null
 }
 
 export interface JoinedParty extends Party {
@@ -52,11 +55,11 @@ async function readResponse<T>(response: Response): Promise<T> {
   return payload as T
 }
 
-export async function createParty(celebrantWallet: string): Promise<Party> {
+export async function createParty(celebrantWallet: string, hostName: string, partyName: string): Promise<Party> {
   const response = await fetch(`${API_URL}/api/parties`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ celebrant_wallet: celebrantWallet }),
+    body: JSON.stringify({ celebrant_wallet: celebrantWallet, host_name: hostName, party_name: partyName }),
   })
   return readResponse<Party>(response)
 }
@@ -64,6 +67,20 @@ export async function createParty(celebrantWallet: string): Promise<Party> {
 export async function getLatestParty(celebrantWallet: string): Promise<Party | null> {
   const response = await fetch(`${API_URL}/api/parties/by-wallet/${encodeURIComponent(celebrantWallet)}`)
   if (response.status === 404) return null
+  return readResponse<Party>(response)
+}
+
+export async function getParty(code: string): Promise<Party> {
+  const response = await fetch(`${API_URL}/api/parties/${encodeURIComponent(code)}`)
+  return readResponse<Party>(response)
+}
+
+export async function endParty(code: string, celebrantWallet: string): Promise<Party> {
+  const response = await fetch(`${API_URL}/api/parties/${encodeURIComponent(code)}/end`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ celebrant_wallet: celebrantWallet }),
+  })
   return readResponse<Party>(response)
 }
 

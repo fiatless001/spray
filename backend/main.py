@@ -54,7 +54,10 @@ def initialize_database() -> None:
             CREATE TABLE IF NOT EXISTS parties (
                 code TEXT PRIMARY KEY,
                 celebrant_wallet TEXT NOT NULL,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                host_name TEXT,
+                party_name TEXT,
+                ended_at TEXT
             );
             CREATE INDEX IF NOT EXISTS parties_celebrant_wallet_created_at
                 ON parties (celebrant_wallet, created_at DESC);
@@ -84,6 +87,13 @@ def initialize_database() -> None:
             );
             """
         )
+        party_columns = {row["name"] for row in connection.execute("PRAGMA table_info(parties)")}
+        if "host_name" not in party_columns:
+            connection.execute("ALTER TABLE parties ADD COLUMN host_name TEXT")
+        if "party_name" not in party_columns:
+            connection.execute("ALTER TABLE parties ADD COLUMN party_name TEXT")
+        if "ended_at" not in party_columns:
+            connection.execute("ALTER TABLE parties ADD COLUMN ended_at TEXT")
 
 
 if os.getenv("DATABASE_URL"):
@@ -109,10 +119,16 @@ COINGECKO_API_KEY = os.getenv("COINGECKO_API_KEY")
 
 class CreatePartyRequest(BaseModel):
     celebrant_wallet: str = Field(min_length=32, max_length=44)
+    host_name: str | None = Field(default=None, min_length=1, max_length=40)
+    party_name: str | None = Field(default=None, min_length=1, max_length=40)
 
 
 class JoinPartyRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=40)
+
+
+class EndPartyRequest(BaseModel):
+    celebrant_wallet: str = Field(min_length=32, max_length=44)
 
 
 class CreatePaymentQuoteRequest(BaseModel):
@@ -188,11 +204,14 @@ def payment_quote_response(row: sqlite3.Row) -> dict[str, str | int]:
     }
 
 
-def party_response(row: sqlite3.Row) -> dict[str, str]:
+def party_response(row: sqlite3.Row) -> dict[str, str | None]:
     return {
         "code": row["code"],
         "celebrant_wallet": row["celebrant_wallet"],
         "created_at": row["created_at"],
+        "host_name": row["host_name"],
+        "party_name": row["party_name"],
+        "ended_at": row["ended_at"],
     }
 
 
@@ -202,9 +221,16 @@ async def health() -> dict[str, str]:
 
 
 @app.post("/api/parties", status_code=201)
-async def create_party(request: CreatePartyRequest) -> dict[str, str]:
+async def create_party(request: CreatePartyRequest) -> dict[str, str | None]:
     if not is_solana_address(request.celebrant_wallet):
         raise HTTPException(status_code=422, detail="Enter a valid Solana wallet address")
+
+    host_name = request.host_name.strip() if request.host_name else None
+    party_name = request.party_name.strip() if request.party_name else None
+    if request.host_name is not None and not host_name:
+        raise HTTPException(status_code=422, detail="Enter your name")
+    if request.party_name is not None and not party_name:
+        raise HTTPException(status_code=422, detail="Enter a party name")
 
     created_at = utc_timestamp()
     with database_connection() as connection:
@@ -212,10 +238,20 @@ async def create_party(request: CreatePartyRequest) -> dict[str, str]:
             code = "".join(secrets.choice(PARTY_CODE_ALPHABET) for _ in range(PARTY_CODE_LENGTH))
             try:
                 connection.execute(
-                    "INSERT INTO parties (code, celebrant_wallet, created_at) VALUES (?, ?, ?)",
-                    (code, request.celebrant_wallet, created_at),
+                    """
+                    INSERT INTO parties (code, celebrant_wallet, created_at, host_name, party_name)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (code, request.celebrant_wallet, created_at, host_name, party_name),
                 )
-                return {"code": code, "celebrant_wallet": request.celebrant_wallet, "created_at": created_at}
+                return {
+                    "code": code,
+                    "celebrant_wallet": request.celebrant_wallet,
+                    "created_at": created_at,
+                    "host_name": host_name,
+                    "party_name": party_name,
+                    "ended_at": None,
+                }
             except sqlite3.IntegrityError:
                 continue
 
@@ -223,16 +259,16 @@ async def create_party(request: CreatePartyRequest) -> dict[str, str]:
 
 
 @app.get("/api/parties/by-wallet/{wallet_address}")
-async def get_latest_party(wallet_address: str) -> dict[str, str]:
+async def get_latest_party(wallet_address: str) -> dict[str, str | None]:
     if not is_solana_address(wallet_address):
         raise HTTPException(status_code=422, detail="Enter a valid Solana wallet address")
 
     with database_connection() as connection:
         row = connection.execute(
             """
-            SELECT code, celebrant_wallet, created_at
+            SELECT code, celebrant_wallet, created_at, host_name, party_name, ended_at
             FROM parties
-            WHERE celebrant_wallet = ?
+            WHERE celebrant_wallet = ? AND ended_at IS NULL
             ORDER BY created_at DESC, rowid DESC
             LIMIT 1
             """,
@@ -245,11 +281,11 @@ async def get_latest_party(wallet_address: str) -> dict[str, str]:
 
 
 @app.get("/api/parties/{code}")
-async def get_party(code: str) -> dict[str, str]:
+async def get_party(code: str) -> dict[str, str | None]:
     normalized_code = normalize_party_code(code)
     with database_connection() as connection:
         row = connection.execute(
-            "SELECT code, celebrant_wallet, created_at FROM parties WHERE code = ?",
+            "SELECT code, celebrant_wallet, created_at, host_name, party_name, ended_at FROM parties WHERE code = ?",
             (normalized_code,),
         ).fetchone()
 
@@ -258,8 +294,46 @@ async def get_party(code: str) -> dict[str, str]:
     return party_response(row)
 
 
+@app.post("/api/parties/{code}/end")
+async def end_party(code: str, request: EndPartyRequest) -> dict[str, str | None]:
+    normalized_code = normalize_party_code(code)
+    if not is_solana_address(request.celebrant_wallet):
+        raise HTTPException(status_code=422, detail="Enter a valid Solana wallet address")
+
+    with database_connection() as connection:
+        party = connection.execute(
+            """
+            SELECT code, celebrant_wallet, created_at, host_name, party_name, ended_at
+            FROM parties
+            WHERE code = ?
+            """,
+            (normalized_code,),
+        ).fetchone()
+        if party is None:
+            raise HTTPException(status_code=404, detail="Party not found")
+        if party["celebrant_wallet"] != request.celebrant_wallet:
+            raise HTTPException(status_code=403, detail="Only the host can end this party")
+
+        if party["ended_at"] is None:
+            ended_at = utc_timestamp()
+            connection.execute(
+                "UPDATE parties SET ended_at = ? WHERE code = ? AND ended_at IS NULL",
+                (ended_at, normalized_code),
+            )
+            party = connection.execute(
+                """
+                SELECT code, celebrant_wallet, created_at, host_name, party_name, ended_at
+                FROM parties
+                WHERE code = ?
+                """,
+                (normalized_code,),
+            ).fetchone()
+
+    return party_response(party)
+
+
 @app.post("/api/parties/{code}/guests", status_code=201)
-async def join_party(code: str, request: JoinPartyRequest) -> dict[str, str]:
+async def join_party(code: str, request: JoinPartyRequest) -> dict[str, str | None]:
     normalized_code = normalize_party_code(code)
     display_name = request.display_name.strip()
     if not display_name:
@@ -268,11 +342,13 @@ async def join_party(code: str, request: JoinPartyRequest) -> dict[str, str]:
     joined_at = utc_timestamp()
     with database_connection() as connection:
         party = connection.execute(
-            "SELECT code, celebrant_wallet FROM parties WHERE code = ?",
+            "SELECT code, celebrant_wallet, host_name, party_name, ended_at FROM parties WHERE code = ?",
             (normalized_code,),
         ).fetchone()
         if party is None:
             raise HTTPException(status_code=404, detail="Party not found")
+        if party["ended_at"] is not None:
+            raise HTTPException(status_code=410, detail="This party has ended")
 
         connection.execute(
             "INSERT INTO guests (party_code, display_name, joined_at) VALUES (?, ?, ?)",
@@ -282,6 +358,8 @@ async def join_party(code: str, request: JoinPartyRequest) -> dict[str, str]:
     return {
         "code": normalized_code,
         "celebrant_wallet": party["celebrant_wallet"],
+        "host_name": party["host_name"],
+        "party_name": party["party_name"],
         "display_name": display_name,
         "joined_at": joined_at,
     }
@@ -457,11 +535,13 @@ async def create_payment_quote(code: str, request: CreatePaymentQuoteRequest) ->
 
     with database_connection() as connection:
         party = connection.execute(
-            "SELECT celebrant_wallet FROM parties WHERE code = ?",
+            "SELECT celebrant_wallet, ended_at FROM parties WHERE code = ?",
             (normalized_code,),
         ).fetchone()
     if party is None:
         raise HTTPException(status_code=404, detail="Party not found")
+    if party["ended_at"] is not None:
+        raise HTTPException(status_code=410, detail="This party has ended")
 
     rate = await get_sol_ngn_rate()
     amount_lamports = int(

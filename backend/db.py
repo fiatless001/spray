@@ -33,8 +33,14 @@ def initialize_database():
                 code TEXT PRIMARY KEY,
                 celebrant_wallet TEXT NOT NULL,
                 created_at TEXT NOT NULL,
+                host_name TEXT,
+                party_name TEXT,
+                ended_at TEXT,
                 rowid BIGSERIAL
             );
+            ALTER TABLE parties ADD COLUMN IF NOT EXISTS host_name TEXT;
+            ALTER TABLE parties ADD COLUMN IF NOT EXISTS party_name TEXT;
+            ALTER TABLE parties ADD COLUMN IF NOT EXISTS ended_at TEXT;
             CREATE TABLE IF NOT EXISTS guests (
                 id BIGSERIAL PRIMARY KEY,
                 party_code TEXT NOT NULL REFERENCES parties(code),

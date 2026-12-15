@@ -40,11 +40,16 @@ class PartyApiTests(unittest.TestCase):
     def test_create_join_and_read_party_after_restart(self) -> None:
         wallet = "11111111111111111111111111111111"
         with TestClient(app) as client:
-            created = client.post("/api/parties", json={"celebrant_wallet": wallet})
+            created = client.post(
+                "/api/parties",
+                json={"celebrant_wallet": wallet, "host_name": "  Ada  ", "party_name": "  Birthday bash  "},
+            )
             self.assertEqual(created.status_code, 201)
             party = created.json()
             self.assertEqual(len(party["code"]), 6)
             self.assertEqual(party["celebrant_wallet"], wallet)
+            self.assertEqual(party["host_name"], "Ada")
+            self.assertEqual(party["party_name"], "Birthday bash")
 
             joined = client.post(
                 f"/api/parties/{party['code'].lower()}/guests",
@@ -53,6 +58,8 @@ class PartyApiTests(unittest.TestCase):
             self.assertEqual(joined.status_code, 201)
             self.assertEqual(joined.json()["display_name"], "Ada")
             self.assertEqual(joined.json()["celebrant_wallet"], wallet)
+            self.assertEqual(joined.json()["host_name"], "Ada")
+            self.assertEqual(joined.json()["party_name"], "Birthday bash")
 
             latest = client.get(f"/api/parties/by-wallet/{wallet}")
             self.assertEqual(latest.status_code, 200)
@@ -62,6 +69,8 @@ class PartyApiTests(unittest.TestCase):
             persisted_party = restarted_client.get(f"/api/parties/{party['code']}")
             self.assertEqual(persisted_party.status_code, 200)
             self.assertEqual(persisted_party.json()["celebrant_wallet"], wallet)
+            self.assertEqual(persisted_party.json()["host_name"], "Ada")
+            self.assertEqual(persisted_party.json()["party_name"], "Birthday bash")
 
         connection = sqlite3.connect(self.database_path)
         try:
@@ -72,6 +81,34 @@ class PartyApiTests(unittest.TestCase):
         finally:
             connection.close()
         self.assertEqual(guest, ("Ada",))
+
+    def test_startup_migrates_existing_party_table(self) -> None:
+        wallet = "11111111111111111111111111111111"
+        connection = sqlite3.connect(self.database_path)
+        try:
+            connection.execute(
+                """
+                CREATE TABLE parties (
+                    code TEXT PRIMARY KEY,
+                    celebrant_wallet TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            connection.execute(
+                "INSERT INTO parties (code, celebrant_wallet, created_at) VALUES (?, ?, ?)",
+                ("234567", wallet, "2024-01-01T00:00:00Z"),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        with TestClient(app) as client:
+            response = client.get("/api/parties/234567")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.json()["host_name"])
+        self.assertIsNone(response.json()["party_name"])
 
     def test_rejects_invalid_wallet_and_unknown_party(self) -> None:
         with TestClient(app) as client:
@@ -95,6 +132,44 @@ class PartyApiTests(unittest.TestCase):
                 json={"display_name": "   "},
             )
         self.assertEqual(joined.status_code, 422)
+
+    def test_ended_party_cannot_be_joined_or_quoted_and_is_not_latest(self) -> None:
+        celebrant_wallet = encode_base58(bytes(range(1, 33)))
+        payer_wallet = encode_base58(bytes(range(33, 65)))
+        with TestClient(app) as client:
+            party = client.post(
+                "/api/parties",
+                json={"celebrant_wallet": celebrant_wallet},
+            ).json()
+            unauthorized_end = client.post(
+                f"/api/parties/{party['code']}/end",
+                json={"celebrant_wallet": payer_wallet},
+            )
+            ended = client.post(
+                f"/api/parties/{party['code']}/end",
+                json={"celebrant_wallet": celebrant_wallet},
+            )
+            party_details = client.get(f"/api/parties/{party['code']}")
+            join = client.post(
+                f"/api/parties/{party['code']}/guests",
+                json={"display_name": "Ada"},
+            )
+            with patch("main.get_sol_ngn_rate", new_callable=AsyncMock) as get_rate:
+                quote = client.post(
+                    f"/api/parties/{party['code']}/payment-quotes",
+                    json={"display_name": "Ada", "payer_wallet": payer_wallet, "amount_ngn": 500},
+                )
+            latest = client.get(f"/api/parties/by-wallet/{celebrant_wallet}")
+
+        self.assertEqual(unauthorized_end.status_code, 403)
+        self.assertEqual(ended.status_code, 200)
+        self.assertIsNotNone(ended.json()["ended_at"])
+        self.assertEqual(party_details.status_code, 200)
+        self.assertEqual(party_details.json()["ended_at"], ended.json()["ended_at"])
+        self.assertEqual(join.status_code, 410)
+        self.assertEqual(quote.status_code, 410)
+        get_rate.assert_not_awaited()
+        self.assertEqual(latest.status_code, 404)
 
     def test_coingecko_uses_the_pro_api_key_header(self) -> None:
         with patch("main.COINGECKO_API_KEY", "test-key"):
