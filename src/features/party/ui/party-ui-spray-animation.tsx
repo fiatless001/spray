@@ -5,6 +5,7 @@ import { Animated, Modal, Pressable, Text, Vibration, View, useWindowDimensions 
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { PartyUiSprayNote } from '@/features/party/ui/party-ui-spray-note'
+import { formatMoney } from '@/features/currency/data-access/format-money'
 
 const BACKGROUND = '#0A3D27'
 const NOTE_COUNT = 20
@@ -25,16 +26,14 @@ interface FlyingNote {
   delay: number
 }
 
-function naira(value: number) {
-  return `₦${value.toLocaleString('en-NG', { maximumFractionDigits: 2 })}`
-}
-
 export function PartyUiSprayAnimation({
-  amountNgn,
+  amount,
+  currencyCode,
   onDone,
   onSprayAgain,
 }: {
-  amountNgn: number
+  amount: number
+  currencyCode: string
   onDone: () => void
   onSprayAgain: () => void
 }) {
@@ -46,7 +45,7 @@ export function PartyUiSprayAnimation({
   const [notesThrown, setNotesThrown] = useState(0)
   const [soundError, setSoundError] = useState<string | null>(null)
   const notesThrownRef = useRef(0)
-  const amountSprayed = notesThrown === NOTE_COUNT ? amountNgn : (amountNgn * notesThrown) / NOTE_COUNT
+  const amountSprayed = notesThrown === NOTE_COUNT ? amount : (amount * notesThrown) / NOTE_COUNT
   const finished = notesThrown === NOTE_COUNT && flyingNotes.length === 0
 
   const launchNotes = useCallback(
@@ -163,7 +162,7 @@ export function PartyUiSprayAnimation({
                 transform: [{ translateX: note.drift }, { translateY }, { rotate }, { scale }],
               }}
             >
-              <PartyUiSprayNote valueNgn={amountNgn / NOTE_COUNT} variant={note.variant} />
+              <PartyUiSprayNote currencyCode={currencyCode} value={amount / NOTE_COUNT} variant={note.variant} />
             </Animated.View>
           )
         })}
@@ -171,7 +170,7 @@ export function PartyUiSprayAnimation({
         <View pointerEvents="none" style={{ alignItems: 'center', gap: 10, zIndex: 2 }}>
           <Text style={{ color: '#D6E8DD', fontSize: 13, fontWeight: '800', letterSpacing: 1.5 }}>YOUR SPRAY</Text>
           <Text style={{ color: '#FFFFFF', fontSize: 30, fontWeight: '900', textAlign: 'center' }}>
-            {naira(amountSprayed)} sprayed of {naira(amountNgn)}
+            {formatMoney(amountSprayed, currencyCode)} sprayed of {formatMoney(amount, currencyCode)}
           </Text>
         </View>
 

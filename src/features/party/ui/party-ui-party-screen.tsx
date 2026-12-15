@@ -11,6 +11,8 @@ import {
   type Gift,
   type PartyLeaderboardEntry,
 } from '@/features/party/data-access/party-api'
+import { useCurrency } from '@/features/currency/data-access/currency-context'
+import { formatMoney } from '@/features/currency/data-access/format-money'
 import { Card, ListRow, SprayColors } from '@/features/shell/ui/shell-ui-components'
 import { PartyUiSprayNote } from '@/features/party/ui/party-ui-spray-note'
 
@@ -19,29 +21,17 @@ const POLL_MS = 3000
 const LEADERBOARD_POLL_MS = 10000
 type PartyScreenTab = 'leaderboard' | 'gift-book'
 
-function naira(value: number) {
-  return `₦${value.toLocaleString('en-NG')}`
-}
-
-function leaderboard(gifts: Gift[]) {
-  const totals = new Map<string, { name: string; total: number }>()
-  for (const gift of gifts) {
-    const id = gift.display_name.toLowerCase()
-    const total = (totals.get(id)?.total ?? 0) + gift.amount_ngn
-    totals.set(id, { name: gift.display_name, total })
-  }
-  return [...totals.values()].sort((a, b) => b.total - a.total)
-}
-
 function RainNote({
   height,
   index,
-  valueNgn,
+  value,
+  currencyCode,
   width,
 }: {
   height: number
   index: number
-  valueNgn: number
+  value: number
+  currencyCode: string
   width: number
 }) {
   const [fall] = useState(() => new Animated.Value(0))
@@ -76,24 +66,28 @@ function RainNote({
         transform: [{ translateY }, { rotate }, { scale: variation.scale }],
       }}
     >
-      <PartyUiSprayNote valueNgn={valueNgn} variant={index % 3} />
+      <PartyUiSprayNote currencyCode={currencyCode} value={value} variant={index % 3} />
     </Animated.View>
   )
 }
 
 export function PartyUiPartyScreen({ code }: { code: string }) {
+  useCurrency()
   const cheer = useAudioPlayer(require('../../../../assets/sounds/spray-all.wav'))
   const { height, width } = useWindowDimensions()
   const [gifts, setGifts] = useState<Gift[]>([])
   const [leaderboardEntries, setLeaderboardEntries] = useState<PartyLeaderboardEntry[] | null>(null)
+  const [partyCurrency, setPartyCurrency] = useState<string | null>(null)
+  const [partyTotal, setPartyTotal] = useState<number | null>(null)
   const [leaderboardOffline, setLeaderboardOffline] = useState(false)
   const [selectedTab, setSelectedTab] = useState<PartyScreenTab>('leaderboard')
   const [headline, setHeadline] = useState('Waiting for the first spray...')
   const [burst, setBurst] = useState(0)
-  const [rainAmountNgn, setRainAmountNgn] = useState(0)
+  const [rainPayment, setRainPayment] = useState<{ amount: number; currency: string }>({ amount: 0, currency: 'NGN' })
   const [offline, setOffline] = useState(false)
   const seen = useRef<Set<string> | null>(null)
   const leader = useRef<string | null>(null)
+  const leaderboardEntriesRef = useRef<PartyLeaderboardEntry[] | null>(null)
   const leaderboardActive = useRef(false)
 
   const refreshLeaderboard = useCallback(async () => {
@@ -101,6 +95,9 @@ export function PartyUiPartyScreen({ code }: { code: string }) {
       const result = await getPartyLeaderboard(code)
       if (!leaderboardActive.current) return
       setLeaderboardEntries(result.leaderboard)
+      leaderboardEntriesRef.current = result.leaderboard
+      setPartyCurrency(result.currency)
+      setPartyTotal(result.total_party_amount)
       setLeaderboardOffline(false)
     } catch {
       if (leaderboardActive.current) setLeaderboardOffline(true)
@@ -152,16 +149,15 @@ export function PartyUiPartyScreen({ code }: { code: string }) {
 
         if (fresh.length > 0) {
           void refreshLeaderboard()
-          const top = leaderboard(latest)[0]
-          const newLeader = leader.current !== null && leader.current !== top.name
-          leader.current = top.name
-
           const newest = fresh[fresh.length - 1]
-          setRainAmountNgn(newest.amount_ngn)
+          const currentLeader = leaderboardEntriesRef.current?.[0]?.display_name ?? newest.display_name
+          const newLeader = leader.current !== null && leader.current !== currentLeader
+          leader.current = currentLeader
+          setRainPayment({ amount: newest.fiat_amount, currency: newest.currency })
           setHeadline(
             newLeader
-              ? `New Odogwu in the building: ${top.name}!`
-              : `${newest.display_name} just sprayed ${naira(newest.amount_ngn)}!`,
+              ? `New Odogwu in the building: ${currentLeader}!`
+              : `${newest.display_name} just sprayed ${formatMoney(newest.fiat_amount, newest.currency)}!`,
           )
           setBurst((current) => current + 1)
           Vibration.vibrate([0, 80, 60, 80])
@@ -170,9 +166,9 @@ export function PartyUiPartyScreen({ code }: { code: string }) {
             .then(() => cheer.play())
             .catch(() => undefined)
           for (const gift of fresh) {
-            Speech.speak(`${gift.display_name} just sprayed ${gift.amount_ngn} naira!`)
+            Speech.speak(`${gift.display_name} just sprayed ${formatMoney(gift.fiat_amount, gift.currency)}!`)
           }
-          if (newLeader) Speech.speak(`New Odogwu in the building! ${top.name}!`)
+          if (newLeader) Speech.speak(`New Odogwu in the building! ${currentLeader}!`)
         }
       } catch {
         if (active) setOffline(true)
@@ -189,8 +185,6 @@ export function PartyUiPartyScreen({ code }: { code: string }) {
     }
   }, [cheer, code, refreshLeaderboard])
 
-  const total = gifts.reduce((sum, gift) => sum + gift.amount_ngn, 0)
-
   return (
     <>
       <View style={{ gap: 10 }}>
@@ -200,7 +194,7 @@ export function PartyUiPartyScreen({ code }: { code: string }) {
               TOTAL SPRAYED
             </Text>
             <Text style={{ color: SprayColors.gold, fontSize: 40, fontWeight: '900', marginTop: 8 }}>
-              {naira(total)}
+              {partyCurrency && partyTotal !== null ? formatMoney(partyTotal, partyCurrency) : 'Loading…'}
             </Text>
             <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '700', marginTop: 12, textAlign: 'center' }}>
               {headline}
@@ -257,7 +251,7 @@ export function PartyUiPartyScreen({ code }: { code: string }) {
             })}
           </View>
           {selectedTab === 'leaderboard' ? (
-            leaderboardEntries === null ? (
+            leaderboardEntries === null || partyCurrency === null ? (
               <Text style={{ color: leaderboardOffline ? '#A12A25' : SprayColors.muted, fontSize: 14 }}>
                 {leaderboardOffline ? 'Cannot load the leaderboard. Retrying...' : 'Loading leaderboard...'}
               </Text>
@@ -314,7 +308,7 @@ export function PartyUiPartyScreen({ code }: { code: string }) {
                     </Text>
                   </View>
                   <Text style={{ color: SprayColors.green, fontSize: 14, fontWeight: '900' }}>
-                    {naira(guest.total_naira)}
+                    {formatMoney(guest.party_amount ?? guest.total_naira, partyCurrency)}
                   </Text>
                 </View>
               ))
@@ -326,7 +320,7 @@ export function PartyUiPartyScreen({ code }: { code: string }) {
               .reverse()
               .map((gift) => (
                 <ListRow
-                  amount={naira(gift.amount_ngn)}
+                  amount={formatMoney(gift.fiat_amount, gift.currency)}
                   initial={gift.display_name.slice(0, 1)}
                   key={gift.signature}
                   onPress={() =>
@@ -355,7 +349,8 @@ export function PartyUiPartyScreen({ code }: { code: string }) {
                   height={height}
                   index={index}
                   key={`${burst}-${index}`}
-                  valueNgn={rainAmountNgn}
+                  currencyCode={rainPayment.currency}
+                  value={rainPayment.amount}
                   width={width}
                 />
               ))

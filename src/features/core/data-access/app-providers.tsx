@@ -9,6 +9,7 @@ import type { PropsWithChildren, ReactNode } from 'react'
 
 import { ClusterProvider, useAppCluster } from '@/features/cluster/data-access/cluster-provider'
 import { createClusterProps } from '@/features/cluster/data-access/create-cluster-props'
+import { CurrencyProvider } from '@/features/currency/data-access/currency-context'
 import { SprayColors } from '@/features/shell/ui/shell-ui-components'
 import { ShellUiThemeStatusBar } from '@/features/shell/ui/shell-ui-theme-status-bar'
 
@@ -38,7 +39,7 @@ function AppWalletProviders({ children }: PropsWithChildren) {
   return (
     <MobileWalletProvider cluster={cluster} identity={identity}>
       <View className="flex-1" style={{ backgroundColor: SprayColors.background }}>
-        {children}
+        <CurrencyProvider>{children}</CurrencyProvider>
         <ShellUiThemeStatusBar />
       </View>
     </MobileWalletProvider>

@@ -3,7 +3,7 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera'
 import * as Clipboard from 'expo-clipboard'
 import * as Linking from 'expo-linking'
-import { useRouter } from 'expo-router'
+import { useFocusEffect, useRouter } from 'expo-router'
 import { createMMKV } from 'react-native-mmkv'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -21,6 +21,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { useAppCluster } from '@/features/cluster/data-access/cluster-provider'
+import { useCurrency } from '@/features/currency/data-access/currency-context'
+import { formatMoney } from '@/features/currency/data-access/format-money'
 import { PartyUiPartyScreen } from '@/features/party/ui/party-ui-party-screen'
 import { PartyUiRecentActivity } from '@/features/party/ui/party-ui-recent-activity'
 import { hasSeenHowItWorks, markHowItWorksSeen, PartyUiHowItWorks } from '@/features/party/ui/party-ui-how-it-works'
@@ -34,12 +36,11 @@ import {
   getParty,
   getPartyLeaderboard,
   joinParty,
-  MINIMUM_SPRAY_AMOUNT_NGN,
   type JoinedParty,
   type PaymentQuote,
   type Party,
 } from '@/features/party/data-access/party-api'
-import { useGetSolNgnRate } from '@/features/party/data-access/use-get-sol-ngn-rate'
+import { useGetSolRate } from '@/features/party/data-access/use-get-sol-rate'
 import { PartyUiSprayAnimation } from '@/features/party/ui/party-ui-spray-animation'
 import { executePartyPayment } from '@/features/party/util/execute-party-payment'
 import { retryPendingPayments, savePendingPayment } from '@/features/party/util/pending-payment'
@@ -74,6 +75,19 @@ function Btn({
 
 function shortAddress(address: string) {
   return `${address.slice(0, 6)}...${address.slice(-6)}`
+}
+
+function roundToNiceAmount(amount: number) {
+  if (!Number.isFinite(amount) || amount <= 0) return 0
+  const step = 5 * 10 ** Math.max(0, Math.floor(Math.log10(amount)) - 1)
+  return Math.round(amount / step) * step
+}
+
+function getSprayPresets(ratePerSol: number, minimum: number) {
+  return [1, 5, 10, 20, 50, 100]
+    .map((usd) => roundToNiceAmount(ratePerSol * usd))
+    .map((amount, index) => (index === 0 ? Math.max(amount, Math.ceil(minimum)) : amount))
+    .filter((amount, index, values) => amount > 0 && values.indexOf(amount) === index)
 }
 
 const partySessionStorage = createMMKV({ id: 'party-session' })
@@ -331,6 +345,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   const wallet = useMobileWallet()
   const router = useRouter()
   const insets = useSafeAreaInsets()
+  const { currencyCode } = useCurrency()
   const { height: windowHeight } = useWindowDimensions()
   const [cameraPermission, requestCameraPermission] = useCameraPermissions()
   const [isQrScannerOpen, setIsQrScannerOpen] = useState(false)
@@ -348,14 +363,14 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   )
   const [hostedPartyState, setHostedPartyState] = useState<{ walletAddress: string; party: Party | null } | null>(null)
   const [joinedParty, setJoinedParty] = useState<JoinedParty | null>(null)
-  const [guestRank, setGuestRank] = useState<{ rank: number | null; totalNaira: number } | null>(null)
+  const [guestRank, setGuestRank] = useState<{ rank: number | null; total: number; currency: string } | null>(null)
   const [guestRankError, setGuestRankError] = useState<string | null>(null)
   const [savedJoinedParty, setSavedJoinedParty] = useState<SavedJoinedParty | null>(() => readSavedJoinedParty())
   const [partyCode, setPartyCode] = useState(initialCode ?? '')
   const [displayName, setDisplayName] = useState('')
   const [hostName, setHostName] = useState('')
   const [partyName, setPartyName] = useState('')
-  const [amountNaira, setAmountNaira] = useState('')
+  const [sprayAmount, setSprayAmount] = useState('')
   const [paymentQuote, setPaymentQuote] = useState<PaymentQuote | null>(null)
   const [pendingSignature, setPendingSignature] = useState<string | null>(null)
   const [paymentStatus, setPaymentStatus] = useState<'pending' | 'confirmed' | null>(null)
@@ -433,7 +448,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     setIsCreating(true)
     setFeedback(null)
     try {
-      const createdParty = await createParty(walletAddress, normalizedHostName, normalizedPartyName)
+      const createdParty = await createParty(walletAddress, normalizedHostName, normalizedPartyName, currencyCode)
       setHostedPartyState({ walletAddress, party: createdParty })
       setFeedback({ message: 'Your party is ready. Share the QR or short code with your guests.', kind: 'success' })
     } catch (error) {
@@ -598,7 +613,11 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     [joinedPartyCode, walletAddress],
   )
   const updateGuestRank = useCallback((result: NonNullable<Awaited<ReturnType<typeof loadGuestRank>>>) => {
-    setGuestRank({ rank: result.wallet_rank, totalNaira: result.wallet_total_naira ?? 0 })
+    setGuestRank({
+      rank: result.wallet_rank,
+      total: result.wallet_total_naira ?? 0,
+      currency: result.currency,
+    })
     setGuestRankError(null)
   }, [])
   const refreshGuestRank = useCallback(async () => {
@@ -664,7 +683,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     setPaymentStatus(null)
     setSprayModalDismissed(false)
     setIsQuoting(false)
-    setAmountNaira('')
+    setSprayAmount('')
     setFeedback(null)
     setPartyJoinSession((current) => current + 1)
   }
@@ -677,7 +696,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
       setWatchingCode(null)
       setPartyCode('')
       setDisplayName('')
-      setAmountNaira('')
+      setSprayAmount('')
       setPaymentQuote(null)
       setPendingSignature(null)
       setPaymentStatus(null)
@@ -825,12 +844,19 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     })
   }
 
-  const solNgnRate = useGetSolNgnRate((isHome && Boolean(walletAddress)) || Boolean(joinedParty))
+  const solRate = useGetSolRate(currencyCode, (isHome && Boolean(walletAddress)) || Boolean(joinedParty))
+  const refetchSolRate = solRate.refetch
+  useFocusEffect(
+    useCallback(() => {
+      if ((isHome && walletAddress) || joinedParty) void refetchSolRate()
+    }, [isHome, joinedParty, refetchSolRate, walletAddress]),
+  )
   const guestBalance = useGetBalance(joinedParty ? walletAddress : undefined, devnet)
-  const rateForBalance = solNgnRate.isError ? undefined : solNgnRate.data
+  const ratePerSol = solRate.isError ? undefined : Number(solRate.data?.rate)
+  const minimumAmount = solRate.isError ? undefined : solRate.data?.min_amount
   const minimumSprayLamportsValue =
-    rateForBalance !== undefined && Number.isFinite(rateForBalance) && rateForBalance > 0
-      ? Math.ceil((MINIMUM_SPRAY_AMOUNT_NGN / rateForBalance) * Number(LAMPORTS_PER_SOL))
+    minimumAmount !== undefined && ratePerSol !== undefined && Number.isFinite(ratePerSol) && ratePerSol > 0
+      ? Math.ceil((minimumAmount / ratePerSol) * Number(LAMPORTS_PER_SOL))
       : Number.NaN
   const minimumSprayLamports = Number.isSafeInteger(minimumSprayLamportsValue)
     ? BigInt(minimumSprayLamportsValue) + SPRAY_FEE_BUFFER_LAMPORTS
@@ -840,19 +866,23 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   const canSpray =
     balanceLamports !== undefined && minimumSprayLamports !== undefined && balanceLamports >= minimumSprayLamports
   const isUnderfunded = hasFundingData && !canSpray
-  const isFundingCheckError = !hasFundingData && (guestBalance.isError || solNgnRate.isError)
+  const isFundingCheckError = !hasFundingData && (guestBalance.isError || solRate.isError)
   const activeParty = party ?? guestParty
   const partyRole = party ? 'Hosting' : guestParty ? 'Joined' : null
-  const quoteAmount = Number(amountNaira)
+  const quoteAmount = Number(sprayAmount)
+  const sprayPresets =
+    ratePerSol !== undefined && minimumAmount !== undefined ? getSprayPresets(ratePerSol, minimumAmount) : []
   const canRequestQuote = Boolean(
     joinedParty &&
     payerWallet &&
     onDevnet &&
     !locked &&
     canSpray &&
-    /^\d+$/.test(amountNaira) &&
+    minimumAmount !== undefined &&
+    Number.isFinite(ratePerSol) &&
+    /^\d+$/.test(sprayAmount) &&
     Number.isSafeInteger(quoteAmount) &&
-    quoteAmount >= MINIMUM_SPRAY_AMOUNT_NGN,
+    quoteAmount >= minimumAmount,
   )
 
   useEffect(() => {
@@ -867,13 +897,22 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     const timeout = setTimeout(() => {
       setIsQuoting(true)
       setFeedback(null)
-      void createPaymentQuote(joinedParty.code, {
-        displayName: joinedParty.display_name,
-        payerWallet,
-        amountNgn: quoteAmount,
-      })
+      void refetchSolRate()
+        .then((freshRate) => {
+          if (!active) return null
+          if (freshRate.isError || !freshRate.data) throw new Error('Rates unavailable, try again')
+          if (quoteAmount < freshRate.data.min_amount) {
+            throw new Error(`Minimum spray amount is ${formatMoney(freshRate.data.min_amount, currencyCode)}.`)
+          }
+          return createPaymentQuote(joinedParty.code, {
+            displayName: joinedParty.display_name,
+            payerWallet,
+            amount: quoteAmount,
+            currency: currencyCode.toLowerCase(),
+          })
+        })
         .then((quote) => {
-          if (active) setPaymentQuote(quote)
+          if (active && quote) setPaymentQuote(quote)
         })
         .catch((error: unknown) => {
           if (active) {
@@ -892,7 +931,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
       active = false
       clearTimeout(timeout)
     }
-  }, [canRequestQuote, joinedParty, payerWallet, quoteAmount])
+  }, [canRequestQuote, currencyCode, joinedParty, payerWallet, quoteAmount, refetchSolRate])
 
   function handleBack() {
     if (joinOnly) {
@@ -1018,7 +1057,11 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
           <WalletFeatureBalance
             account={wallet.account}
             cluster={devnet}
-            rateNgnPerSol={solNgnRate.isError ? undefined : solNgnRate.data}
+            currencyCode={currencyCode}
+            onRetryRate={() => void solRate.refetch()}
+            rateLoading={solRate.isLoading}
+            ratePerSol={ratePerSol}
+            rateUnavailable={solRate.isError}
             variant="header"
           />
         ) : (
@@ -1266,12 +1309,17 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                   </Text>
                   {isUnderfunded ? (
                     <Text style={{ color: C.mute, fontSize: 13, lineHeight: 19, textAlign: 'center' }}>
-                      Your wallet needs enough SOL to send at least ₦{MINIMUM_SPRAY_AMOUNT_NGN.toLocaleString('en-NG')}{' '}
+                      Your wallet needs enough SOL to send at least{' '}
+                      {minimumAmount === undefined ? 'the minimum amount' : formatMoney(minimumAmount, currencyCode)}{' '}
                       plus network fees.
                     </Text>
                   ) : isFundingCheckError ? (
                     <Text style={{ color: '#A12A25', fontSize: 13, textAlign: 'center' }}>
-                      {guestBalance.isError ? 'Could not load your SOL balance.' : 'Could not load the SOL/NGN rate.'}
+                      {solRate.isError
+                        ? 'Rates unavailable, try again'
+                        : guestBalance.isError
+                          ? 'Could not load your SOL balance.'
+                          : 'Loading rate...'}
                     </Text>
                   ) : null}
                   <PrimaryButton
@@ -1281,10 +1329,10 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                     variant="soft"
                   />
                   <PrimaryButton
-                    disabled={guestBalance.isFetching || solNgnRate.isFetching}
+                    disabled={guestBalance.isFetching || solRate.isFetching}
                     icon="refresh-outline"
-                    label={guestBalance.isFetching || solNgnRate.isFetching ? 'Refreshing...' : 'Refresh balance'}
-                    onPress={() => void Promise.all([guestBalance.refetch(), solNgnRate.refetch()])}
+                    label={guestBalance.isFetching || solRate.isFetching ? 'Refreshing...' : 'Refresh balance'}
+                    onPress={() => void Promise.all([guestBalance.refetch(), solRate.refetch()])}
                     variant="soft"
                   />
                 </Card>
@@ -1306,56 +1354,79 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                   <Text style={{ color: C.green, fontSize: 12, fontWeight: '800' }}>
                     {guestRank
                       ? guestRank.rank
-                        ? `You're #${guestRank.rank} · ₦${guestRank.totalNaira.toLocaleString('en-NG')}`
-                        : `You're not ranked · ₦${guestRank.totalNaira.toLocaleString('en-NG')}`
+                        ? `You're #${guestRank.rank} · ${formatMoney(guestRank.total, guestRank.currency)}`
+                        : `You're not ranked · ${formatMoney(guestRank.total, guestRank.currency)}`
                       : 'Loading your rank…'}
                   </Text>
                 </View>
                 {guestRankError ? (
                   <Text style={{ color: '#A12A25', fontSize: 12, textAlign: 'center' }}>{guestRankError}</Text>
                 ) : null}
-                {!locked && canSpray ? (
+                {!locked ? (
                   <>
                     <Text style={{ color: C.mute, fontSize: 13, fontWeight: '700', textAlign: 'center' }}>
                       Choose or enter an amount
                     </Text>
                     <Input
-                      accessibilityLabel="Amount in naira"
+                      accessibilityLabel={`Amount in ${currencyCode}`}
                       keyboardType="number-pad"
                       maxLength={16}
                       onChangeText={(value) => {
-                        setAmountNaira(value)
+                        setSprayAmount(value)
                         setPaymentQuote(null)
                         setIsQuoting(false)
                       }}
-                      placeholder="₦ 0"
+                      placeholder={`${formatMoney(0, currencyCode)} 0`}
                       style={{ fontSize: 34, fontWeight: '900', minHeight: 84, textAlign: 'center' }}
-                      value={amountNaira}
+                      value={sprayAmount}
                     />
-                    <View style={{ flexDirection: 'row', gap: 8 }}>
-                      {[1000, 5000, 10000].map((value) => (
-                        <View key={value} style={{ flex: 1 }}>
-                          <Btn
-                            quiet
-                            label={`₦${value.toLocaleString('en-NG')}`}
-                            onPress={() => {
-                              setAmountNaira(String(value))
-                              setPaymentQuote(null)
-                              setIsQuoting(false)
-                            }}
-                          />
-                        </View>
-                      ))}
-                    </View>
+                    {sprayPresets.length ? (
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                        {sprayPresets.map((value) => (
+                          <View key={value} style={{ flex: 1 }}>
+                            <Btn
+                              quiet
+                              label={formatMoney(value, currencyCode)}
+                              onPress={() => {
+                                setSprayAmount(String(value))
+                                setPaymentQuote(null)
+                                setIsQuoting(false)
+                              }}
+                            />
+                          </View>
+                        ))}
+                      </View>
+                    ) : null}
                     <Text
                       style={{
-                        color: amountNaira && Number(amountNaira) < MINIMUM_SPRAY_AMOUNT_NGN ? '#A12A25' : C.mute,
+                        color:
+                          sprayAmount && minimumAmount !== undefined && Number(sprayAmount) < minimumAmount
+                            ? '#A12A25'
+                            : C.mute,
                         fontSize: 12,
                         textAlign: 'center',
                       }}
                     >
-                      Minimum spray is ₦{MINIMUM_SPRAY_AMOUNT_NGN.toLocaleString('en-NG')}.
+                      {minimumAmount === undefined
+                        ? solRate.isError
+                          ? 'Rates unavailable, try again'
+                          : 'Loading minimum amount…'
+                        : `Minimum: ${formatMoney(minimumAmount, currencyCode)}`}
                     </Text>
+                    {sprayAmount && minimumAmount !== undefined && Number(sprayAmount) < minimumAmount ? (
+                      <Text style={{ color: '#A12A25', fontSize: 12, textAlign: 'center' }}>
+                        Amount must be at least {formatMoney(minimumAmount, currencyCode)}.
+                      </Text>
+                    ) : null}
+                    {solRate.isError ? (
+                      <PrimaryButton
+                        disabled={solRate.isFetching}
+                        icon="refresh-outline"
+                        label={solRate.isFetching ? 'Retrying…' : 'Rates unavailable, try again'}
+                        onPress={() => void solRate.refetch()}
+                        variant="soft"
+                      />
+                    ) : null}
                   </>
                 ) : null}
               </Card>
@@ -1366,16 +1437,19 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                 <Card>
                   <Text style={{ color: C.mute, fontSize: 13, fontWeight: '700' }}>Payment summary</Text>
                   <Text style={{ color: C.green, fontSize: 28, fontWeight: '900' }}>
-                    ₦{paymentQuote.amount_ngn.toLocaleString('en-NG')}
+                    {formatMoney(paymentQuote.fiat_amount, paymentQuote.currency)}
                   </Text>
                   <Text style={{ color: C.ink, fontSize: 14 }}>
-                    {Number(paymentQuote.sol_amount).toFixed(4)} SOL at ₦
-                    {Number(paymentQuote.rate_ngn_per_sol).toLocaleString('en-NG')} per SOL
+                    {Number(paymentQuote.sol_amount).toFixed(4)} SOL at{' '}
+                    {formatMoney(Number(paymentQuote.rate_used), paymentQuote.currency)} per SOL
                   </Text>
                   {!locked ? (
                     <PrimaryButton
                       disabled={
                         !canSpray ||
+                        solRate.isError ||
+                        minimumAmount === undefined ||
+                        quoteAmount < minimumAmount ||
                         isSendingPayment ||
                         !onDevnet ||
                         paymentQuote.payer_wallet !== wallet.account.address
@@ -1425,7 +1499,8 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
       </ScrollView>
       {paymentStatus === 'confirmed' && paymentQuote && !sprayModalDismissed ? (
         <PartyUiSprayAnimation
-          amountNgn={paymentQuote.amount_ngn}
+          amount={paymentQuote.fiat_amount}
+          currencyCode={paymentQuote.currency}
           key={`${partyJoinSession}:${pendingSignature ?? paymentQuote.quote_id}`}
           onDone={() => setSprayModalDismissed(true)}
           onSprayAgain={sprayAgain}

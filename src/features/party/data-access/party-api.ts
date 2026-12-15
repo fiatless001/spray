@@ -5,6 +5,8 @@ export interface Party {
   host_name?: string | null
   party_name?: string | null
   ended_at?: string | null
+  currency?: string
+  currency_symbol?: string
 }
 
 export interface JoinedParty extends Party {
@@ -20,6 +22,11 @@ export interface PaymentQuote {
   celebrant_wallet: string
   amount_ngn: number
   rate_ngn_per_sol: string
+  currency: string
+  currency_symbol: string
+  fiat_amount: number
+  party_amount: number
+  rate_used: string
   amount_lamports: string
   sol_amount: string
   expires_at: string
@@ -40,12 +47,16 @@ export interface PartyLeaderboardEntry {
   rank: number
   display_name: string
   total_naira: number
+  party_amount: number
   spray_count: number
 }
 
 export interface PartyLeaderboard {
   leaderboard: PartyLeaderboardEntry[]
   total_sprayed_naira: number
+  total_party_amount: number
+  currency: string
+  currency_symbol: string
   wallet_rank: number | null
   wallet_total_naira: number | null
 }
@@ -56,11 +67,12 @@ export interface WalletActivity {
   party_code: string
   party_name: string | null
   amount_ngn: number | null
+  currency?: string
+  currency_symbol?: string
+  fiat_amount?: number | null
   sol_amount: string | null
   signature: string | null
 }
-
-export const MINIMUM_SPRAY_AMOUNT_NGN = 500
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://10.0.2.2:8000'
 
@@ -81,11 +93,21 @@ async function readResponse<T>(response: Response): Promise<T> {
   return payload as T
 }
 
-export async function createParty(celebrantWallet: string, hostName: string, partyName: string): Promise<Party> {
+export async function createParty(
+  celebrantWallet: string,
+  hostName: string,
+  partyName: string,
+  currency: string,
+): Promise<Party> {
   const response = await fetch(`${API_URL}/api/parties`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ celebrant_wallet: celebrantWallet, host_name: hostName, party_name: partyName }),
+    body: JSON.stringify({
+      celebrant_wallet: celebrantWallet,
+      host_name: hostName,
+      party_name: partyName,
+      currency: currency.toLowerCase(),
+    }),
   })
   return readResponse<Party>(response)
 }
@@ -110,14 +132,25 @@ export async function endParty(code: string, celebrantWallet: string): Promise<P
   return readResponse<Party>(response)
 }
 
-export async function getSolNgnRate(): Promise<number> {
-  const response = await fetch(`${API_URL}/api/coins/sol-ngn-rate`)
-  const payload = await readResponse<{ rate_ngn_per_sol?: unknown }>(response)
-  const rate = Number(payload.rate_ngn_per_sol)
+export interface SolRate {
+  currency: string
+  currency_symbol: string
+  rate: string
+  min_amount: number
+  min_amount_usd: number
+}
+
+export async function getSolRate(currency: string): Promise<SolRate> {
+  const response = await fetch(`${API_URL}/api/coins/sol-rate?currency=${encodeURIComponent(currency.toLowerCase())}`)
+  const payload = await readResponse<SolRate>(response)
+  const rate = Number(payload.rate)
   if (!Number.isFinite(rate) || rate <= 0) {
-    throw new Error('The party service returned an invalid SOL/NGN rate.')
+    throw new Error(`The party service returned an invalid SOL/${currency.toUpperCase()} rate.`)
   }
-  return rate
+  if (!Number.isFinite(payload.min_amount) || payload.min_amount <= 0) {
+    throw new Error(`The party service returned an invalid minimum for ${currency.toUpperCase()}.`)
+  }
+  return payload
 }
 
 export async function joinParty(code: string, displayName: string, walletAddress: string): Promise<JoinedParty> {
@@ -140,11 +173,13 @@ export async function createPaymentQuote(
   {
     displayName,
     payerWallet,
-    amountNgn,
+    amount,
+    currency,
   }: {
     displayName: string
     payerWallet: string
-    amountNgn: number
+    amount: number
+    currency: string
   },
 ): Promise<PaymentQuote> {
   const response = await fetch(`${API_URL}/api/parties/${encodeURIComponent(code)}/payment-quotes`, {
@@ -153,7 +188,8 @@ export async function createPaymentQuote(
     body: JSON.stringify({
       display_name: displayName,
       payer_wallet: payerWallet,
-      amount_ngn: amountNgn,
+      currency,
+      fiat_amount: amount,
     }),
   })
   return readResponse<PaymentQuote>(response)
@@ -182,6 +218,10 @@ export interface Gift {
   signature: string
   display_name: string
   amount_ngn: number
+  currency: string
+  currency_symbol: string
+  fiat_amount: number
+  party_amount?: number
   sol_amount: string
   value_now_ngn: number | null
   confirmed_at: string

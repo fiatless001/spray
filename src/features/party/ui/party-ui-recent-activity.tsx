@@ -4,6 +4,8 @@ import { Pressable, Text, View } from 'react-native'
 
 import { useGetWalletActivity } from '@/features/party/data-access/use-get-wallet-activity'
 import type { WalletActivity } from '@/features/party/data-access/party-api'
+import { useCurrency } from '@/features/currency/data-access/currency-context'
+import { formatMoney } from '@/features/currency/data-access/format-money'
 import { Card, SprayColors } from '@/features/shell/ui/shell-ui-components'
 
 const dateTimeFormatter = new Intl.DateTimeFormat(undefined, {
@@ -44,6 +46,7 @@ function activityIcon(type: WalletActivity['type']): 'arrow-up' | 'arrow-down' |
 }
 
 function ActivityItem({ item, compact = false }: { item: WalletActivity; compact?: boolean }) {
+  useCurrency()
   const partyName = item.party_name || item.party_code
   const signature = item.signature
   const hasAmount =
@@ -93,7 +96,8 @@ function ActivityItem({ item, compact = false }: { item: WalletActivity; compact
                 numberOfLines={1}
                 style={{ color: amountColor, fontSize: 15, fontWeight: '600', textAlign: 'right' }}
               >
-                {amountPrefix}₦{item.amount_ngn?.toLocaleString('en-NG')}
+                {amountPrefix}
+                {formatMoney(item.fiat_amount ?? item.amount_ngn ?? 0, item.currency ?? 'NGN')}
               </Text>
               <View style={{ alignItems: 'center', flexDirection: 'row', gap: 4 }}>
                 <Text numberOfLines={1} style={{ color: SprayColors.muted, fontSize: 12 }}>

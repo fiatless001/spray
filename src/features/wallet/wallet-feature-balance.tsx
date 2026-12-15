@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 
 import { Card as SprayCard, SprayColors } from '@/features/shell/ui/shell-ui-components'
+import { formatMoney } from '@/features/currency/data-access/format-money'
 import { useGetBalance } from '@/features/wallet/data-access/use-get-balance'
 import { formatError } from './util/format-error'
 import { WalletUiStatusAlert } from './ui/wallet-ui-status-alert'
@@ -26,12 +27,20 @@ function formatLamports(lamports: Lamports) {
 export function WalletFeatureBalance({
   account,
   cluster,
-  rateNgnPerSol,
+  ratePerSol,
+  currencyCode = 'NGN',
+  rateLoading = false,
+  rateUnavailable = false,
+  onRetryRate,
   variant = 'card',
 }: {
   account: Account
   cluster?: SolanaCluster
-  rateNgnPerSol?: number
+  ratePerSol?: number
+  currencyCode?: string
+  rateLoading?: boolean
+  rateUnavailable?: boolean
+  onRetryRate?: () => void
   variant?: 'card' | 'hero' | 'compact' | 'header'
 }) {
   const balance = useGetBalance(account.address, cluster)
@@ -46,13 +55,11 @@ export function WalletFeatureBalance({
   const foreground = isHero ? SprayColors.white : SprayColors.text
   const secondary = isHero ? '#D6E8DD' : SprayColors.muted
   const fiatValue =
-    value !== undefined && rateNgnPerSol !== undefined && Number.isFinite(rateNgnPerSol) && rateNgnPerSol > 0
-      ? (Number(value) / Number(LAMPORTS_PER_SOL)) * rateNgnPerSol
+    value !== undefined && ratePerSol !== undefined && Number.isFinite(ratePerSol) && ratePerSol > 0
+      ? (Number(value) / Number(LAMPORTS_PER_SOL)) * ratePerSol
       : undefined
   const fiatBalanceText =
-    fiatValue !== undefined && Number.isFinite(fiatValue)
-      ? `≈ ₦${Math.round(fiatValue).toLocaleString('en-NG')}`
-      : undefined
+    fiatValue !== undefined && Number.isFinite(fiatValue) ? `≈ ${formatMoney(fiatValue, currencyCode)}` : undefined
 
   if (isHeader) {
     return (
@@ -94,10 +101,18 @@ export function WalletFeatureBalance({
               {isBalanceVisible ? balanceText : '••••'}
             </Text>
           )}
-          {fiatBalanceText && !balance.isPending ? (
+          {!balance.isPending && fiatBalanceText ? (
             <Text style={{ color: '#D6E8DD', fontSize: 14, fontWeight: '600' }}>
-              {isBalanceVisible ? fiatBalanceText : '≈ ₦••••'}
+              {isBalanceVisible ? fiatBalanceText : '≈ ••••'}
             </Text>
+          ) : null}
+          {!balance.isPending && !fiatBalanceText && rateLoading ? (
+            <Text style={{ color: '#D6E8DD', fontSize: 13 }}>Loading rate…</Text>
+          ) : null}
+          {!balance.isPending && !fiatBalanceText && rateUnavailable ? (
+            <Pressable accessibilityRole="button" onPress={onRetryRate}>
+              <Text style={{ color: '#F2C14E', fontSize: 13, fontWeight: '700' }}>Rates unavailable, try again</Text>
+            </Pressable>
           ) : null}
           {isStale ? <Text style={{ color: secondary, fontSize: 12 }}>Last known value; refresh failed</Text> : null}
         </View>

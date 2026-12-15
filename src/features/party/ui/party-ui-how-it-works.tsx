@@ -31,7 +31,7 @@ const guideSteps = [
     title: 'Guests join',
   },
   {
-    description: 'Choose naira; we convert it to SOL and send it to the host instantly.',
+    description: 'Choose an amount in your currency; we convert it to SOL and send it to the host instantly.',
     icon: 'cash-outline',
     title: 'Spray',
   },

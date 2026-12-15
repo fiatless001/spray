@@ -1,5 +1,7 @@
 import { Text, View } from 'react-native'
 
+import { formatMoney } from '@/features/currency/data-access/format-money'
+
 const NOTE_VARIANTS = [
   { backgroundColor: '#0F5C3A', foregroundColor: '#F2C14E' },
   { backgroundColor: '#F2C14E', foregroundColor: '#0F5C3A' },
@@ -40,10 +42,12 @@ function NoteOrnament({ foregroundColor, side }: { foregroundColor: string; side
 }
 
 export function PartyUiSprayNote({
-  valueNgn,
+  value,
+  currencyCode,
   variant,
 }: {
-  valueNgn: number
+  value: number
+  currencyCode: string
   variant: number
 }) {
   const colors = NOTE_VARIANTS[variant % NOTE_VARIANTS.length]
@@ -103,19 +107,15 @@ export function PartyUiSprayNote({
           top: 13,
         }}
       >
-        <Text style={{ color: colors.foregroundColor, fontSize: 8, fontWeight: '900', letterSpacing: 2 }}>
-          SPRAY
-        </Text>
+        <Text style={{ color: colors.foregroundColor, fontSize: 8, fontWeight: '900', letterSpacing: 2 }}>SPRAY</Text>
         <Text
           adjustsFontSizeToFit
           numberOfLines={1}
           style={{ color: colors.foregroundColor, fontSize: 24, fontWeight: '900', maxWidth: 145 }}
         >
-          ₦{valueNgn.toLocaleString('en-NG', { maximumFractionDigits: 2 })}
+          {formatMoney(value, currencyCode)}
         </Text>
-        <Text style={{ color: colors.foregroundColor, fontSize: 8, fontWeight: '900', letterSpacing: 2 }}>
-          OWAMBE
-        </Text>
+        <Text style={{ color: colors.foregroundColor, fontSize: 8, fontWeight: '900', letterSpacing: 2 }}>OWAMBE</Text>
       </View>
     </View>
   )
