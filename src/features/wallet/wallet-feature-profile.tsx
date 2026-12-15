@@ -1,5 +1,6 @@
 import { createSolanaDevnet, useMobileWallet } from '@wallet-ui/react-native-kit'
 import Ionicons from '@expo/vector-icons/Ionicons'
+import { useRouter } from 'expo-router'
 import { useMemo, useState } from 'react'
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native'
 
@@ -16,6 +17,7 @@ const DEVNET_RPC_URL = 'https://api.devnet.solana.com'
 
 export function WalletFeatureProfile() {
   const wallet = useMobileWallet()
+  const router = useRouter()
   const { clusters } = useAppCluster()
   const { currencyCode, setCurrencyCode, currencies, loadCurrencies, isLoadingCurrencies } = useCurrency()
   const [isCurrencySheetOpen, setIsCurrencySheetOpen] = useState(false)
@@ -40,7 +42,7 @@ export function WalletFeatureProfile() {
   )
 
   return (
-    <ShellUiPage header={<ScreenHeader title="Profile" subtitle="Your Spray wallet" />} scrollMode="content">
+    <ShellUiPage header={<ScreenHeader title="Profile" subtitle="Your Spray wallet" onBack={() => router.navigate('/')} />} scrollMode="content">
       {wallet.account ? (
         <>
           <WalletFeatureAccount account={wallet.account} disconnect={wallet.disconnect} profileLayout />

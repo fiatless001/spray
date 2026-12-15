@@ -1,4 +1,5 @@
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
+import { useRouter } from 'expo-router'
 import { Text, View } from 'react-native'
 
 import { useGetWalletActivity } from '@/features/party/data-access/use-get-wallet-activity'
@@ -13,10 +14,11 @@ import { WalletUiConnectButton } from '@/features/wallet/ui/wallet-ui-connect-bu
 
 export function PartyFeatureActivity() {
   const wallet = useMobileWallet()
+  const router = useRouter()
   const activity = useGetWalletActivity(wallet.account?.address ?? null)
 
   return (
-    <ShellUiPage header={<ScreenHeader title="Activity" subtitle="Your sprays and parties" />} scrollMode="always">
+    <ShellUiPage header={<ScreenHeader title="Activity" subtitle="Your sprays and parties" onBack={() => router.navigate('/')} />} scrollMode="always">
       <Card style={{ gap: 12, padding: 16 }}>
         {!wallet.account ? (
           <View style={{ gap: 12 }}>
