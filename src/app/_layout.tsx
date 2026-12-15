@@ -2,6 +2,7 @@ import '../global.css'
 
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { Tabs } from 'expo-router/js-tabs'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AppProviders } from '@/features/core/data-access/app-providers'
 import { useTheme } from '@/features/shell/data-access/use-theme'
 import { SprayColors } from '@/features/shell/ui/shell-ui-components'
@@ -16,6 +17,7 @@ export default function Layout() {
 
 function AppTabs() {
   const { backgroundColor, isDark, mutedColor, tintColor } = useTheme()
+  const insets = useSafeAreaInsets()
 
   return (
     <Tabs
@@ -35,8 +37,9 @@ function AppTabs() {
         tabBarStyle: {
           backgroundColor,
           borderTopColor: isDark ? '#1F2937' : '#E5E7EB',
-          height: 68,
-          paddingBottom: 6,
+          height: 64 + insets.bottom,
+          paddingBottom: insets.bottom + 4,
+          paddingTop: 4,
         },
       }}
     >
