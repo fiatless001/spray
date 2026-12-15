@@ -1,6 +1,7 @@
 import os
 import sqlite3
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from decimal import Decimal
@@ -29,6 +30,8 @@ class PartyApiTests(unittest.TestCase):
         self.database_path = Path(self.temporary_directory.name) / "spray-test.db"
         self.previous_database_path = os.environ.get("SPRAY_DATABASE_PATH")
         os.environ["SPRAY_DATABASE_PATH"] = str(self.database_path)
+        main.RATE_CACHE.clear()
+        main.CURRENCY_CACHE.update(currencies=None, fetched_at=0.0)
 
     def tearDown(self) -> None:
         if self.previous_database_path is None:
@@ -103,7 +106,10 @@ class PartyApiTests(unittest.TestCase):
             )
             self.assertEqual(join_response.status_code, 201)
 
-            with patch("main.get_sol_ngn_rate", new_callable=AsyncMock, return_value=Decimal("2000000")):
+            with (
+                patch("main.get_sol_ngn_rate", new_callable=AsyncMock, return_value=Decimal("2000000")),
+                patch("main.get_sol_rate", new_callable=AsyncMock, return_value=Decimal("2000000")),
+            ):
                 quote = client.post(
                     f"/api/parties/{hosted['code']}/payment-quotes",
                     json={"display_name": "Guest", "payer_wallet": guest_wallet, "amount_ngn": 5000},
@@ -492,7 +498,10 @@ class PartyApiTests(unittest.TestCase):
         payer_wallet = encode_base58(bytes(range(33, 65)))
         with TestClient(app) as client:
             party = client.post("/api/parties", json={"celebrant_wallet": celebrant_wallet}).json()
-            with patch("main.get_sol_ngn_rate", new_callable=AsyncMock, return_value=Decimal("3")):
+            with (
+                patch("main.get_sol_ngn_rate", new_callable=AsyncMock, return_value=Decimal("3")),
+                patch("main.get_sol_rate", new_callable=AsyncMock, return_value=Decimal("1")),
+            ):
                 response = client.post(
                     f"/api/parties/{party['code']}/payment-quotes",
                     json={"display_name": " Ada ", "payer_wallet": payer_wallet, "amount_ngn": 500},
@@ -536,10 +545,14 @@ class PartyApiTests(unittest.TestCase):
                 "/api/parties",
                 json={"celebrant_wallet": encode_base58(bytes(range(1, 33)))},
             ).json()
-            response = client.post(
-                f"/api/parties/{party['code']}/payment-quotes",
-                json={"display_name": "Ada", "payer_wallet": payer_wallet, "amount_ngn": 499},
-            )
+            with (
+                patch("main.get_sol_ngn_rate", new_callable=AsyncMock, return_value=Decimal("2000000")),
+                patch("main.get_sol_rate", new_callable=AsyncMock, return_value=Decimal("2000")),
+            ):
+                response = client.post(
+                    f"/api/parties/{party['code']}/payment-quotes",
+                    json={"display_name": "Ada", "payer_wallet": payer_wallet, "amount_ngn": 499},
+                )
 
         self.assertEqual(response.status_code, 422)
 
@@ -550,7 +563,10 @@ class PartyApiTests(unittest.TestCase):
 
         with TestClient(app) as client:
             party = client.post("/api/parties", json={"celebrant_wallet": celebrant_wallet}).json()
-            with patch("main.get_sol_ngn_rate", new_callable=AsyncMock, return_value=Decimal("2000000")):
+            with (
+                patch("main.get_sol_ngn_rate", new_callable=AsyncMock, return_value=Decimal("2000000")),
+                patch("main.get_sol_rate", new_callable=AsyncMock, return_value=Decimal("2000000")),
+            ):
                 quote = client.post(
                     f"/api/parties/{party['code']}/payment-quotes",
                     json={"display_name": "Ada", "payer_wallet": payer_wallet, "amount_ngn": 5000},
@@ -621,7 +637,10 @@ class PartyApiTests(unittest.TestCase):
 
         with TestClient(app) as client:
             party = client.post("/api/parties", json={"celebrant_wallet": celebrant_wallet}).json()
-            with patch("main.get_sol_ngn_rate", new_callable=AsyncMock, return_value=Decimal("2000000")):
+            with (
+                patch("main.get_sol_ngn_rate", new_callable=AsyncMock, return_value=Decimal("2000000")),
+                patch("main.get_sol_rate", new_callable=AsyncMock, return_value=Decimal("2000000")),
+            ):
                 quote = client.post(
                     f"/api/parties/{party['code']}/payment-quotes",
                     json={"display_name": "Ada", "payer_wallet": payer_wallet, "amount_ngn": 5000},
@@ -665,7 +684,10 @@ class PartyApiTests(unittest.TestCase):
             with self.subTest(destination=destination, amount=amount, signer=signer):
                 with TestClient(app) as client:
                     party = client.post("/api/parties", json={"celebrant_wallet": celebrant_wallet}).json()
-                    with patch("main.get_sol_ngn_rate", new_callable=AsyncMock, return_value=Decimal("2000000")):
+                    with (
+                        patch("main.get_sol_ngn_rate", new_callable=AsyncMock, return_value=Decimal("2000000")),
+                        patch("main.get_sol_rate", new_callable=AsyncMock, return_value=Decimal("2000000")),
+                    ):
                         quote = client.post(
                             f"/api/parties/{party['code']}/payment-quotes",
                             json={"display_name": "Ada", "payer_wallet": payer_wallet, "amount_ngn": 5000},
@@ -687,6 +709,272 @@ class PartyApiTests(unittest.TestCase):
                             json={"quote_id": quote["quote_id"], "signature": signature},
                         )
                 self.assertEqual(response.status_code, 422)
+
+    def test_minimum_spray_amount_rounding(self) -> None:
+        self.assertEqual(main.minimum_spray_amount("usd", Decimal("1000"), Decimal("100")), Decimal("10"))
+        self.assertEqual(main.minimum_spray_amount("eur", Decimal("1001"), Decimal("100")), Decimal("11"))
+        self.assertEqual(main.minimum_spray_amount("ghs", Decimal("100"), Decimal("100")), Decimal("1.00"))
+        self.assertEqual(main.minimum_spray_amount("cad", Decimal("1001"), Decimal("1000")), Decimal("1.01"))
+        self.assertEqual(main.minimum_spray_amount("jpy", Decimal("101"), Decimal("100")), Decimal("2"))
+
+    def test_supported_currencies_filter_coin_gecko_to_fiat_and_cache(self) -> None:
+        with patch(
+            "main.fetch_coingecko_json",
+            new_callable=AsyncMock,
+            return_value=["usd", "ngn", "btc", "eur"],
+        ) as fetch:
+            with TestClient(app) as client:
+                first = client.get("/api/currencies")
+                second = client.get("/api/currencies")
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual([currency["code"] for currency in first.json()], ["eur", "ngn", "usd"])
+        self.assertEqual(next(row for row in first.json() if row["code"] == "ngn")["symbol"], "₦")
+        self.assertEqual(first.json(), second.json())
+        fetch.assert_awaited_once()
+        self.assertGreaterEqual(len(main.FALLBACK_CURRENCIES), 40)
+        self.assertTrue(
+            {"ngn", "usd", "eur", "gbp", "ghs", "kes", "zar", "egp", "inr", "jpy", "cny",
+             "cad", "aud", "brl", "mxn", "aed", "sar", "try", "pkr", "bdt", "idr", "php",
+             "vnd", "krw", "thb"}.issubset(main.FIAT_CURRENCY_CODES)
+        )
+
+    def test_sol_rate_endpoint_returns_cached_rate_and_minimum(self) -> None:
+        payload = {"solana": {"usd": 1000, "last_updated_at": time.time()}}
+        with patch("main.fetch_coingecko_json", new_callable=AsyncMock, return_value=payload) as fetch:
+            with TestClient(app) as client:
+                response = client.get("/api/coins/sol-rate", params={"currency": "USD"})
+                repeated = client.get("/api/coins/sol-rate", params={"currency": "usd"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["rate"], "1000")
+        self.assertEqual(response.json()["min_amount"], 1)
+        self.assertEqual(response.json()["min_amount_usd"], 1)
+        self.assertEqual(response.json(), repeated.json())
+        fetch.assert_awaited_once()
+
+    def test_rate_uses_recent_stale_cache_but_rejects_cache_over_five_minutes(self) -> None:
+        now = time.time()
+        monotonic_now = time.monotonic()
+        main.RATE_CACHE["usd"] = {
+            "rate": Decimal("123"),
+            "fetched_at": monotonic_now - 100,
+            "fetched_at_wall": now - 100,
+            "source_timestamp": now - 100,
+        }
+        with patch(
+            "main.fetch_coingecko_json",
+            new_callable=AsyncMock,
+            side_effect=[
+                main.HTTPException(status_code=502, detail="upstream unavailable"),
+                main.HTTPException(status_code=502, detail="upstream unavailable"),
+            ],
+        ):
+            with TestClient(app) as client:
+                recent = client.get("/api/coins/sol-rate", params={"currency": "usd"})
+                main.RATE_CACHE["usd"] = {
+                    "rate": Decimal("123"),
+                    "fetched_at": time.monotonic() - 301,
+                    "fetched_at_wall": time.time() - 301,
+                    "source_timestamp": time.time() - 301,
+                }
+                expired = client.get("/api/coins/sol-rate", params={"currency": "usd"})
+
+        self.assertEqual(recent.status_code, 200)
+        self.assertEqual(recent.json()["rate"], "123")
+        self.assertEqual(expired.status_code, 503)
+        self.assertIn("no rate is cached within 5 minutes", expired.json()["detail"])
+
+    def test_currency_validation_for_party_and_quote(self) -> None:
+        host_wallet = encode_base58(bytes(range(1, 33)))
+        payer_wallet = encode_base58(bytes(range(33, 65)))
+        with TestClient(app) as client:
+            invalid_party = client.post(
+                "/api/parties",
+                json={"celebrant_wallet": host_wallet, "currency": "btc"},
+            )
+            party = client.post("/api/parties", json={"celebrant_wallet": host_wallet}).json()
+            invalid_quote = client.post(
+                f"/api/parties/{party['code']}/payment-quotes",
+                json={
+                    "display_name": "Ada",
+                    "payer_wallet": payer_wallet,
+                    "fiat_amount": 10,
+                    "currency": "btc",
+                },
+            )
+
+        self.assertEqual(invalid_party.status_code, 422)
+        self.assertEqual(invalid_quote.status_code, 422)
+
+    def test_quote_in_other_currency_records_conversion_on_confirm(self) -> None:
+        host_wallet = encode_base58(bytes(range(1, 33)))
+        payer_wallet = encode_base58(bytes(range(33, 65)))
+        signature = "1" * 64
+
+        async def rate_for(currency: str) -> Decimal:
+            return {"usd": Decimal("100"), "eur": Decimal("200")}[currency]
+
+        with TestClient(app) as client:
+            party = client.post(
+                "/api/parties",
+                json={"celebrant_wallet": host_wallet, "currency": "EUR"},
+            ).json()
+            with patch("main.get_sol_rate", new_callable=AsyncMock, side_effect=rate_for):
+                quote_response = client.post(
+                    f"/api/parties/{party['code']}/payment-quotes",
+                    json={
+                        "display_name": "Ada",
+                        "payer_wallet": payer_wallet,
+                        "fiat_amount": 10,
+                        "currency": "USD",
+                    },
+                )
+            quote = quote_response.json()
+            transaction = self.make_transaction(quote, signature, payer_wallet, host_wallet, 100_000_000)
+            with (
+                patch(
+                    "main.get_devnet_signature_status",
+                    new_callable=AsyncMock,
+                    return_value={"confirmationStatus": "confirmed", "err": None},
+                ),
+                patch("main.get_devnet_transaction", new_callable=AsyncMock, return_value=transaction),
+            ):
+                confirmed = client.post(
+                    "/api/payments/confirm",
+                    json={"quote_id": quote["quote_id"], "signature": signature},
+                )
+            activity = client.get(f"/api/activity/{payer_wallet}")
+            sprays = client.get(f"/api/parties/{party['code']}/sprays")
+            with patch("main.get_sol_ngn_rate", new_callable=AsyncMock, return_value=Decimal("100")):
+                gifts = client.get(f"/api/parties/{party['code']}/gifts")
+
+        self.assertEqual(quote_response.status_code, 201)
+        self.assertEqual(quote["currency"], "usd")
+        self.assertEqual(quote["fiat_amount"], 10)
+        self.assertEqual(quote["party_amount"], 20)
+        self.assertEqual(confirmed.status_code, 200)
+        self.assertEqual(activity.json()[0]["currency"], "usd")
+        self.assertEqual(activity.json()[0]["currency_symbol"], "$")
+        self.assertEqual(activity.json()[0]["fiat_amount"], 10)
+        self.assertEqual(sprays.json()[0]["party_amount"], 20)
+        self.assertEqual(sprays.json()[0]["currency"], "eur")
+        self.assertEqual(gifts.json()[0]["fiat_amount"], 10)
+        self.assertEqual(gifts.json()[0]["currency"], "usd")
+        with main.database_connection() as connection:
+            payment = connection.execute(
+                "SELECT currency, fiat_amount, party_amount, rate_used FROM payments WHERE signature = ?",
+                (signature,),
+            ).fetchone()
+        self.assertEqual(dict(payment), {
+            "currency": "USD",
+            "fiat_amount": "10",
+            "party_amount": "20",
+            "rate_used": "100",
+        })
+
+    def test_migration_backfills_currency_amounts_and_rate_for_old_rows(self) -> None:
+        wallet = "11111111111111111111111111111111"
+        connection = sqlite3.connect(self.database_path)
+        try:
+            connection.executescript(
+                """
+                CREATE TABLE parties (
+                    code TEXT PRIMARY KEY, celebrant_wallet TEXT NOT NULL, created_at TEXT NOT NULL,
+                    host_name TEXT, party_name TEXT, ended_at TEXT
+                );
+                CREATE TABLE guests (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, party_code TEXT NOT NULL,
+                    display_name TEXT NOT NULL, joined_at TEXT NOT NULL
+                );
+                CREATE TABLE payment_quotes (
+                    quote_id TEXT PRIMARY KEY, party_code TEXT NOT NULL, display_name TEXT NOT NULL,
+                    payer_wallet TEXT NOT NULL, celebrant_wallet TEXT NOT NULL, amount_ngn INTEGER NOT NULL,
+                    rate_ngn_per_sol TEXT NOT NULL, amount_lamports INTEGER NOT NULL,
+                    created_at TEXT NOT NULL, expires_at TEXT NOT NULL
+                );
+                CREATE TABLE payments (
+                    signature TEXT PRIMARY KEY, quote_id TEXT NOT NULL UNIQUE,
+                    status TEXT NOT NULL, confirmed_at TEXT
+                );
+                """
+            )
+            connection.execute(
+                "INSERT INTO parties VALUES (?, ?, ?, NULL, NULL, NULL)",
+                ("234567", wallet, "2024-01-01T00:00:00Z"),
+            )
+            connection.execute(
+                """
+                INSERT INTO payment_quotes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                ("old-quote", "234567", "Ada", wallet, wallet, 5000, "2000", 10,
+                 "2024-01-01T00:00:00Z", "2024-01-01T00:05:00Z"),
+            )
+            connection.execute(
+                "INSERT INTO payments VALUES (?, ?, ?, ?)",
+                ("old-signature", "old-quote", "confirmed", "2024-01-01T00:01:00Z"),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        with TestClient(app) as client:
+            party = client.get("/api/parties/234567")
+        self.assertEqual(party.status_code, 200)
+        self.assertEqual(party.json()["currency"], "ngn")
+        with main.database_connection() as connection:
+            quote = connection.execute(
+                "SELECT currency, fiat_amount, party_amount, rate_used FROM payment_quotes"
+            ).fetchone()
+            payment = connection.execute(
+                "SELECT currency, fiat_amount, party_amount, rate_used FROM payments"
+            ).fetchone()
+        self.assertEqual(tuple(quote), ("NGN", "5000", "5000", "2000"))
+        self.assertEqual(tuple(payment), ("NGN", "5000", "5000", "2000"))
+
+    def test_leaderboard_ranks_using_party_currency_amounts(self) -> None:
+        host_wallet = encode_base58(bytes(range(1, 33)))
+        first_wallet = encode_base58(bytes(range(33, 65)))
+        second_wallet = encode_base58(bytes(range(65, 97)))
+        with TestClient(app) as client:
+            party = client.post(
+                "/api/parties",
+                json={"celebrant_wallet": host_wallet, "currency": "USD"},
+            ).json()
+            with main.database_connection() as connection:
+                for index, (wallet, name, fiat_amount, currency, party_amount) in enumerate(
+                    (
+                        (first_wallet, "Cross-currency leader", "100", "EUR", "110"),
+                        (second_wallet, "Higher source amount", "120", "CAD", "90"),
+                    )
+                ):
+                    quote_id = f"mixed-{index}"
+                    connection.execute(
+                        """
+                        INSERT INTO payment_quotes (
+                            quote_id, party_code, display_name, payer_wallet, celebrant_wallet,
+                            amount_ngn, rate_ngn_per_sol, amount_lamports, created_at, expires_at,
+                            currency, fiat_amount, party_amount, rate_used
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            quote_id, party["code"], name, wallet, host_wallet, int(Decimal(fiat_amount)),
+                            "100", 1, "2024-01-01T00:00:00Z", "2024-01-01T00:05:00Z",
+                            currency, fiat_amount, party_amount, "100",
+                        ),
+                    )
+                    connection.execute(
+                        "INSERT INTO payments (signature, quote_id, status) VALUES (?, ?, 'confirmed')",
+                        (f"mixed-signature-{index}", quote_id),
+                    )
+            response = client.get(f"/api/parties/{party['code']}/leaderboard")
+
+        payload = response.json()
+        self.assertEqual(payload["currency"], "usd")
+        self.assertEqual(payload["currency_symbol"], "$")
+        self.assertEqual(payload["leaderboard"][0]["display_name"], "Cross-currency leader")
+        self.assertEqual(payload["leaderboard"][0]["party_amount"], 110)
+        self.assertEqual(payload["total_party_amount"], 200)
 
     @staticmethod
     def make_transaction(

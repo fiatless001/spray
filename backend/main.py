@@ -1,4 +1,6 @@
+import asyncio
 import html
+import json
 import os
 import secrets
 import sqlite3
@@ -21,9 +23,57 @@ PARTY_CODE_LENGTH = 6
 SOLANA_ADDRESS_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 SOLANA_DEVNET_RPC_URL = "https://api.devnet.solana.com"
 LAMPORTS_PER_SOL = Decimal(1_000_000_000)
-MINIMUM_SPRAY_AMOUNT_NGN = 500
 MAX_SQLITE_INTEGER = 2**63 - 1
 QUOTE_LIFETIME = timedelta(minutes=5)
+RATE_CACHE_SECONDS = 60
+RATE_MAX_AGE_SECONDS = 5 * 60
+CURRENCY_CACHE_SECONDS = 24 * 60 * 60
+ZERO_DECIMAL_CURRENCIES = {"jpy", "krw", "vnd", "idr"}
+CURRENCY_NAMES_AND_SYMBOLS = {
+    "aed": ("United Arab Emirates Dirham", "د.إ"), "ars": ("Argentine Peso", "$"),
+    "aud": ("Australian Dollar", "A$"), "bdt": ("Bangladeshi Taka", "৳"),
+    "bgn": ("Bulgarian Lev", "лв"), "bhd": ("Bahraini Dinar", "د.ب"),
+    "bnd": ("Brunei Dollar", "B$"), "bob": ("Bolivian Boliviano", "Bs."),
+    "brl": ("Brazilian Real", "R$"), "bsd": ("Bahamian Dollar", "B$"),
+    "cad": ("Canadian Dollar", "C$"), "chf": ("Swiss Franc", "CHF"),
+    "clp": ("Chilean Peso", "$"), "cny": ("Chinese Yuan", "¥"),
+    "cop": ("Colombian Peso", "$"), "crc": ("Costa Rican Colón", "₡"),
+    "czk": ("Czech Koruna", "Kč"), "dkk": ("Danish Krone", "kr"),
+    "dop": ("Dominican Peso", "RD$"), "dzd": ("Algerian Dinar", "دج"),
+    "egp": ("Egyptian Pound", "E£"), "etb": ("Ethiopian Birr", "Br"),
+    "eur": ("Euro", "€"), "gbp": ("British Pound Sterling", "£"),
+    "ghs": ("Ghanaian Cedi", "GH₵"), "gtq": ("Guatemalan Quetzal", "Q"),
+    "hkd": ("Hong Kong Dollar", "HK$"), "huf": ("Hungarian Forint", "Ft"),
+    "idr": ("Indonesian Rupiah", "Rp"), "ils": ("Israeli New Shekel", "₪"),
+    "inr": ("Indian Rupee", "₹"), "isk": ("Icelandic Króna", "kr"),
+    "jmd": ("Jamaican Dollar", "J$"), "jpy": ("Japanese Yen", "¥"),
+    "kes": ("Kenyan Shilling", "KSh"), "krw": ("South Korean Won", "₩"),
+    "kwd": ("Kuwaiti Dinar", "د.ك"), "lkr": ("Sri Lankan Rupee", "රු"),
+    "mad": ("Moroccan Dirham", "د.م."), "mmk": ("Myanmar Kyat", "K"),
+    "mxn": ("Mexican Peso", "$"), "myr": ("Malaysian Ringgit", "RM"),
+    "ngn": ("Nigerian Naira", "₦"), "nok": ("Norwegian Krone", "kr"),
+    "npr": ("Nepalese Rupee", "रू"), "nzd": ("New Zealand Dollar", "NZ$"),
+    "omr": ("Omani Rial", "ر.ع."), "pab": ("Panamanian Balboa", "B/."),
+    "pen": ("Peruvian Sol", "S/"), "php": ("Philippine Peso", "₱"),
+    "pkr": ("Pakistani Rupee", "₨"), "pln": ("Polish Złoty", "zł"),
+    "qar": ("Qatari Riyal", "ر.ق"), "ron": ("Romanian Leu", "lei"),
+    "rub": ("Russian Ruble", "₽"), "sar": ("Saudi Riyal", "ر.س"),
+    "sek": ("Swedish Krona", "kr"), "sgd": ("Singapore Dollar", "S$"),
+    "thb": ("Thai Baht", "฿"), "try": ("Turkish Lira", "₺"),
+    "ttd": ("Trinidad and Tobago Dollar", "TT$"), "twd": ("New Taiwan Dollar", "NT$"),
+    "tzs": ("Tanzanian Shilling", "TSh"), "uah": ("Ukrainian Hryvnia", "₴"),
+    "ugx": ("Ugandan Shilling", "USh"), "usd": ("United States Dollar", "$"),
+    "uyu": ("Uruguayan Peso", "$U"), "vnd": ("Vietnamese Đồng", "₫"),
+    "xaf": ("Central African CFA Franc", "FCFA"), "xof": ("West African CFA Franc", "CFA"),
+    "xpf": ("CFP Franc", "CFPF"), "zar": ("South African Rand", "R"),
+}
+FIAT_CURRENCY_CODES = frozenset(CURRENCY_NAMES_AND_SYMBOLS)
+FALLBACK_CURRENCIES = [
+    {"code": code, "name": values[0], "symbol": values[1]}
+    for code, values in sorted(CURRENCY_NAMES_AND_SYMBOLS.items())
+]
+RATE_CACHE: dict[str, dict[str, Any]] = {}
+CURRENCY_CACHE: dict[str, Any] = {"currencies": None, "fetched_at": 0.0}
 
 
 def database_path() -> str:
@@ -62,7 +112,8 @@ def initialize_database() -> None:
                 created_at TEXT NOT NULL,
                 host_name TEXT,
                 party_name TEXT,
-                ended_at TEXT
+                ended_at TEXT,
+                currency TEXT NOT NULL DEFAULT 'NGN'
             );
             CREATE INDEX IF NOT EXISTS parties_celebrant_wallet_created_at
                 ON parties (celebrant_wallet, created_at DESC);
@@ -83,26 +134,81 @@ def initialize_database() -> None:
                 rate_ngn_per_sol TEXT NOT NULL,
                 amount_lamports INTEGER NOT NULL,
                 created_at TEXT NOT NULL,
-                expires_at TEXT NOT NULL
+                expires_at TEXT NOT NULL,
+                currency TEXT NOT NULL DEFAULT 'NGN',
+                fiat_amount TEXT,
+                party_amount TEXT,
+                rate_used TEXT
             );
             CREATE TABLE IF NOT EXISTS payments (
                 signature TEXT PRIMARY KEY,
                 quote_id TEXT NOT NULL UNIQUE REFERENCES payment_quotes(quote_id),
                 status TEXT NOT NULL CHECK (status IN ('pending', 'confirmed', 'rejected')),
-                confirmed_at TEXT
+                confirmed_at TEXT,
+                currency TEXT NOT NULL DEFAULT 'NGN',
+                fiat_amount TEXT,
+                party_amount TEXT,
+                rate_used TEXT
             );
             """
         )
         party_columns = {row["name"] for row in connection.execute("PRAGMA table_info(parties)")}
         guest_columns = {row["name"] for row in connection.execute("PRAGMA table_info(guests)")}
+        quote_columns = {row["name"] for row in connection.execute("PRAGMA table_info(payment_quotes)")}
+        payment_columns = {row["name"] for row in connection.execute("PRAGMA table_info(payments)")}
         if "host_name" not in party_columns:
             connection.execute("ALTER TABLE parties ADD COLUMN host_name TEXT")
         if "party_name" not in party_columns:
             connection.execute("ALTER TABLE parties ADD COLUMN party_name TEXT")
         if "ended_at" not in party_columns:
             connection.execute("ALTER TABLE parties ADD COLUMN ended_at TEXT")
+        if "currency" not in party_columns:
+            connection.execute("ALTER TABLE parties ADD COLUMN currency TEXT NOT NULL DEFAULT 'NGN'")
         if "wallet_address" not in guest_columns:
             connection.execute("ALTER TABLE guests ADD COLUMN wallet_address TEXT")
+        for column, definition in (
+            ("currency", "TEXT NOT NULL DEFAULT 'NGN'"),
+            ("fiat_amount", "TEXT"),
+            ("party_amount", "TEXT"),
+            ("rate_used", "TEXT"),
+        ):
+            if column not in quote_columns:
+                connection.execute(f"ALTER TABLE payment_quotes ADD COLUMN {column} {definition}")
+        for column, definition in (
+            ("currency", "TEXT NOT NULL DEFAULT 'NGN'"),
+            ("fiat_amount", "TEXT"),
+            ("party_amount", "TEXT"),
+            ("rate_used", "TEXT"),
+        ):
+            if column not in payment_columns:
+                connection.execute(f"ALTER TABLE payments ADD COLUMN {column} {definition}")
+        connection.execute(
+            """
+            UPDATE payment_quotes
+            SET fiat_amount = COALESCE(fiat_amount, CAST(amount_ngn AS TEXT)),
+                party_amount = COALESCE(party_amount, CAST(amount_ngn AS TEXT)),
+                rate_used = COALESCE(rate_used, rate_ngn_per_sol)
+            WHERE fiat_amount IS NULL OR party_amount IS NULL OR rate_used IS NULL
+            """
+        )
+        connection.execute(
+            """
+            UPDATE payments
+            SET currency = COALESCE(
+                    currency,
+                    (SELECT currency FROM payment_quotes WHERE quote_id = payments.quote_id),
+                    'NGN'
+                ),
+                fiat_amount = COALESCE(
+                    (SELECT fiat_amount FROM payment_quotes WHERE quote_id = payments.quote_id), '0'
+                ),
+                party_amount = COALESCE(
+                    (SELECT party_amount FROM payment_quotes WHERE quote_id = payments.quote_id), '0'
+                ),
+                rate_used = (SELECT rate_used FROM payment_quotes WHERE quote_id = payments.quote_id)
+            WHERE fiat_amount IS NULL OR party_amount IS NULL OR rate_used IS NULL
+            """
+        )
 
 
 if os.getenv("DATABASE_URL"):
@@ -130,6 +236,7 @@ class CreatePartyRequest(BaseModel):
     celebrant_wallet: str = Field(min_length=32, max_length=44)
     host_name: str | None = Field(default=None, min_length=1, max_length=40)
     party_name: str | None = Field(default=None, min_length=1, max_length=40)
+    currency: str = Field(default="NGN", min_length=3, max_length=3)
 
 
 class JoinPartyRequest(BaseModel):
@@ -144,7 +251,9 @@ class EndPartyRequest(BaseModel):
 class CreatePaymentQuoteRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=40)
     payer_wallet: str = Field(min_length=32, max_length=44)
-    amount_ngn: int = Field(ge=MINIMUM_SPRAY_AMOUNT_NGN, le=9_007_199_254_740_991)
+    amount_ngn: Decimal | None = Field(default=None, gt=0, le=9_007_199_254_740_991)
+    fiat_amount: Decimal | None = Field(default=None, gt=0, le=9_007_199_254_740_991)
+    currency: str = Field(default="NGN", min_length=3, max_length=3)
 
 
 class ConfirmPaymentRequest(BaseModel):
@@ -158,6 +267,33 @@ def coingecko_headers() -> dict[str, str]:
     return {
         "x-cg-pro-api-key": COINGECKO_API_KEY,
     }
+
+
+def normalized_currency(currency: str) -> str:
+    code = currency.strip().lower()
+    if code not in FIAT_CURRENCY_CODES:
+        raise HTTPException(status_code=422, detail=f"Unsupported fiat currency: {currency}")
+    return code
+
+
+def currency_symbol(currency: str) -> str:
+    return CURRENCY_NAMES_AND_SYMBOLS.get(currency.lower(), (currency.upper(), currency.upper()))[1]
+
+
+def minimum_spray_amount(currency: str, sol_currency_rate: Decimal, sol_usd_rate: Decimal) -> Decimal:
+    if sol_currency_rate <= 0 or sol_usd_rate <= 0:
+        raise ValueError("SOL rates must be positive")
+    amount = sol_currency_rate / sol_usd_rate
+    if currency.lower() in ZERO_DECIMAL_CURRENCIES or amount >= 10:
+        return amount.to_integral_value(rounding=ROUND_CEILING)
+    return amount.quantize(Decimal("0.01"), rounding=ROUND_CEILING)
+
+
+def numeric_value(value: str | int | float | Decimal) -> int | float:
+    decimal_value = Decimal(str(value))
+    if decimal_value == decimal_value.to_integral_value():
+        return int(decimal_value)
+    return float(decimal_value)
 
 
 def is_solana_address(value: str) -> bool:
@@ -199,7 +335,8 @@ def is_solana_signature(value: str) -> bool:
         return False
 
 
-def payment_quote_response(row: sqlite3.Row) -> dict[str, str | int]:
+def payment_quote_response(row: sqlite3.Row) -> dict[str, Any]:
+    currency = row["currency"] or "NGN"
     return {
         "quote_id": row["quote_id"],
         "party_code": row["party_code"],
@@ -208,13 +345,19 @@ def payment_quote_response(row: sqlite3.Row) -> dict[str, str | int]:
         "celebrant_wallet": row["celebrant_wallet"],
         "amount_ngn": row["amount_ngn"],
         "rate_ngn_per_sol": row["rate_ngn_per_sol"],
+        "currency": currency.lower(),
+        "currency_symbol": currency_symbol(currency),
+        "fiat_amount": numeric_value(row["fiat_amount"] or row["amount_ngn"]),
+        "party_amount": numeric_value(row["party_amount"] or row["amount_ngn"]),
+        "rate_used": row["rate_used"] or row["rate_ngn_per_sol"],
         "amount_lamports": str(row["amount_lamports"]),
         "sol_amount": f"{Decimal(row['amount_lamports']) / LAMPORTS_PER_SOL:.9f}",
         "expires_at": row["expires_at"],
     }
 
 
-def party_response(row: sqlite3.Row) -> dict[str, str | None]:
+def party_response(row: sqlite3.Row) -> dict[str, Any]:
+    currency = row["currency"] or "NGN"
     return {
         "code": row["code"],
         "celebrant_wallet": row["celebrant_wallet"],
@@ -222,6 +365,8 @@ def party_response(row: sqlite3.Row) -> dict[str, str | None]:
         "host_name": row["host_name"],
         "party_name": row["party_name"],
         "ended_at": row["ended_at"],
+        "currency": currency.lower(),
+        "currency_symbol": currency_symbol(currency),
     }
 
 
@@ -258,7 +403,7 @@ async def get_party_tv(code: str) -> HTMLResponse:
 
     with database_connection() as connection:
         party = connection.execute(
-            "SELECT code, host_name, party_name, ended_at FROM parties WHERE code = ?",
+            "SELECT code, host_name, party_name, ended_at, currency FROM parties WHERE code = ?",
             (normalized_code,),
         ).fetchone()
 
@@ -272,6 +417,7 @@ async def get_party_tv(code: str) -> HTMLResponse:
     qr_svg = qr.make_image(image_factory=SvgPathImage).to_string(encoding="unicode")
     party_name = html.escape(party["party_name"] or "Spray party")
     host_name = html.escape(party["host_name"] or "Your host")
+    party_symbol = json.dumps(currency_symbol(party["currency"] or "NGN"), ensure_ascii=True)
 
     return HTMLResponse(
         f"""<!doctype html>
@@ -374,7 +520,7 @@ async def get_party_tv(code: str) -> HTMLResponse:
     <div class="content">
       <section class="panel" aria-labelledby="leaderboard-title">
         <div class="panel-heading"><h2 id="leaderboard-title">Leaderboard</h2><span class="total-label">Total sprayed</span></div>
-        <div id="total" class="total">₦0</div>
+        <div id="total" class="total"></div>
         <div id="leaderboard"><div class="empty">Loading leaderboard…</div></div>
       </section>
       <section class="panel" aria-labelledby="feed-title">
@@ -392,7 +538,8 @@ async def get_party_tv(code: str) -> HTMLResponse:
   </main>
   <script>
     const code = "{normalized_code}";
-    const formatNaira = value => `₦${{Number(value || 0).toLocaleString('en-NG', {{ maximumFractionDigits: 0 }})}}`;
+    const partyCurrencySymbol = {party_symbol};
+    const formatCurrency = value => `${{partyCurrencySymbol}}${{Number(value || 0).toLocaleString('en-US', {{ maximumFractionDigits: 2 }})}}`;
     const dateTime = value => {{
       const date = new Date(value);
       return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('en-NG', {{ dateStyle: 'medium', timeStyle: 'short' }});
@@ -410,7 +557,7 @@ async def get_party_tv(code: str) -> HTMLResponse:
       if (!boardResponse.ok || !spraysResponse.ok) throw new Error('Party data is unavailable.');
       const board = await boardResponse.json();
       const sprays = await spraysResponse.json();
-      document.getElementById('total').textContent = formatNaira(board.total_sprayed_naira);
+      document.getElementById('total').textContent = formatCurrency(board.total_party_amount);
 
       const previousLeaders = new Set(Array.from(leaderboardNode.querySelectorAll('.guest')).map(node => node.textContent));
       leaderboardNode.replaceChildren();
@@ -436,7 +583,7 @@ async def get_party_tv(code: str) -> HTMLResponse:
         guestBlock.append(name, count);
         const amount = document.createElement('div');
         amount.className = 'amount';
-        amount.textContent = formatNaira(entry.total_naira);
+        amount.textContent = formatCurrency(entry.party_amount);
         row.append(rank, guestBlock, amount);
         leaderboardNode.append(row);
       }}
@@ -466,7 +613,7 @@ async def get_party_tv(code: str) -> HTMLResponse:
         right.className = 'feed-right';
         const amount = document.createElement('div');
         amount.className = 'amount';
-        amount.textContent = formatNaira(spray.amount_ngn);
+        amount.textContent = formatCurrency(spray.party_amount);
         const verify = document.createElement('a');
         verify.className = 'verify';
         verify.href = spray.explorer_url;
@@ -504,6 +651,7 @@ async def health() -> dict[str, str]:
 
 @app.post("/api/parties", status_code=201)
 async def create_party(request: CreatePartyRequest) -> dict[str, str | None]:
+    currency = normalized_currency(request.currency)
     if not is_solana_address(request.celebrant_wallet):
         raise HTTPException(status_code=422, detail="Enter a valid Solana wallet address")
 
@@ -521,10 +669,10 @@ async def create_party(request: CreatePartyRequest) -> dict[str, str | None]:
             try:
                 connection.execute(
                     """
-                    INSERT INTO parties (code, celebrant_wallet, created_at, host_name, party_name)
-                    VALUES (?, ?, ?, ?, ?)
+                    INSERT INTO parties (code, celebrant_wallet, created_at, host_name, party_name, currency)
+                    VALUES (?, ?, ?, ?, ?, ?)
                     """,
-                    (code, request.celebrant_wallet, created_at, host_name, party_name),
+                    (code, request.celebrant_wallet, created_at, host_name, party_name, currency.upper()),
                 )
                 return {
                     "code": code,
@@ -533,6 +681,8 @@ async def create_party(request: CreatePartyRequest) -> dict[str, str | None]:
                     "host_name": host_name,
                     "party_name": party_name,
                     "ended_at": None,
+                    "currency": currency,
+                    "currency_symbol": currency_symbol(currency),
                 }
             except sqlite3.IntegrityError:
                 continue
@@ -548,7 +698,7 @@ async def get_latest_party(wallet_address: str) -> dict[str, str | None]:
     with database_connection() as connection:
         row = connection.execute(
             """
-            SELECT code, celebrant_wallet, created_at, host_name, party_name, ended_at
+            SELECT code, celebrant_wallet, created_at, host_name, party_name, ended_at, currency
             FROM parties
             WHERE celebrant_wallet = ? AND ended_at IS NULL
             ORDER BY created_at DESC, rowid DESC
@@ -567,7 +717,7 @@ async def get_party(code: str) -> dict[str, str | None]:
     normalized_code = normalize_party_code(code)
     with database_connection() as connection:
         row = connection.execute(
-            "SELECT code, celebrant_wallet, created_at, host_name, party_name, ended_at FROM parties WHERE code = ?",
+            "SELECT code, celebrant_wallet, created_at, host_name, party_name, ended_at, currency FROM parties WHERE code = ?",
             (normalized_code,),
         ).fetchone()
 
@@ -586,13 +736,16 @@ async def get_party_leaderboard(
         raise HTTPException(status_code=422, detail="Enter a valid guest wallet address")
 
     with database_connection() as connection:
-        party = connection.execute("SELECT 1 FROM parties WHERE code = ?", (normalized_code,)).fetchone()
+        party = connection.execute(
+            "SELECT currency FROM parties WHERE code = ?", (normalized_code,)
+        ).fetchone()
         if party is None:
             raise HTTPException(status_code=404, detail="Party not found")
         rows = connection.execute(
             """
             SELECT q.payer_wallet, MAX(q.display_name) AS display_name,
-                SUM(q.amount_ngn) AS total_naira, COUNT(*) AS spray_count
+                SUM(CAST(COALESCE(p.party_amount, q.party_amount, q.amount_ngn) AS NUMERIC)) AS party_total,
+                COUNT(*) AS spray_count
             FROM payments p
             JOIN payment_quotes q ON q.quote_id = p.quote_id
             WHERE p.status = 'confirmed' AND q.party_code = ?
@@ -601,25 +754,27 @@ async def get_party_leaderboard(
             (normalized_code,),
         ).fetchall()
 
-    ranked_rows = sorted(rows, key=lambda row: (-row["total_naira"], row["payer_wallet"]))
+    ranked_rows = sorted(rows, key=lambda row: (-Decimal(str(row["party_total"] or 0)), row["payer_wallet"]))
     leaderboard = []
     wallet_rank = None
     wallet_total_naira = None
-    total_sprayed_naira = 0
+    total_party_amount = Decimal(0)
+    currency = party["currency"] or "NGN"
 
     for rank, row in enumerate(ranked_rows, start=1):
-        row_total_naira = int(row["total_naira"])
-        total_sprayed_naira += row_total_naira
+        row_party_amount = Decimal(str(row["party_total"] or 0))
+        total_party_amount += row_party_amount
         if wallet is not None and row["payer_wallet"] == wallet:
             wallet_rank = rank
-            wallet_total_naira = row_total_naira
+            wallet_total_naira = numeric_value(row_party_amount)
         if rank <= 10:
             display_name = row["display_name"]
             leaderboard.append(
                 {
                     "rank": rank,
                     "display_name": display_name or f"{row['payer_wallet'][:6]}...{row['payer_wallet'][-6:]}",
-                    "total_naira": row_total_naira,
+                    "total_naira": numeric_value(row_party_amount),
+                    "party_amount": numeric_value(row_party_amount),
                     "spray_count": int(row["spray_count"]),
                 }
             )
@@ -629,7 +784,10 @@ async def get_party_leaderboard(
 
     return {
         "leaderboard": leaderboard,
-        "total_sprayed_naira": total_sprayed_naira,
+        "total_sprayed_naira": numeric_value(total_party_amount),
+        "total_party_amount": numeric_value(total_party_amount),
+        "currency": currency.lower(),
+        "currency_symbol": currency_symbol(currency),
         "wallet_rank": wallet_rank,
         "wallet_total_naira": wallet_total_naira,
     }
@@ -644,7 +802,7 @@ async def end_party(code: str, request: EndPartyRequest) -> dict[str, str | None
     with database_connection() as connection:
         party = connection.execute(
             """
-            SELECT code, celebrant_wallet, created_at, host_name, party_name, ended_at
+            SELECT code, celebrant_wallet, created_at, host_name, party_name, ended_at, currency
             FROM parties
             WHERE code = ?
             """,
@@ -663,7 +821,7 @@ async def end_party(code: str, request: EndPartyRequest) -> dict[str, str | None
             )
             party = connection.execute(
                 """
-                SELECT code, celebrant_wallet, created_at, host_name, party_name, ended_at
+                SELECT code, celebrant_wallet, created_at, host_name, party_name, ended_at, currency
                 FROM parties
                 WHERE code = ?
                 """,
@@ -722,7 +880,9 @@ async def get_wallet_activity(
         sprays = connection.execute(
             """
             SELECT p.signature, p.confirmed_at, q.payer_wallet, q.amount_ngn,
-                q.amount_lamports, party.code AS party_code, party.party_name
+                q.amount_lamports, party.code AS party_code, party.party_name,
+                COALESCE(p.currency, q.currency, 'NGN') AS payment_currency,
+                COALESCE(p.fiat_amount, q.fiat_amount, CAST(q.amount_ngn AS TEXT)) AS payment_fiat_amount
             FROM payments p
             JOIN payment_quotes q ON q.quote_id = p.quote_id
             JOIN parties party ON party.code = q.party_code
@@ -759,6 +919,9 @@ async def get_wallet_activity(
                 "party_code": row["party_code"],
                 "party_name": row["party_name"],
                 "amount_ngn": row["amount_ngn"],
+                "currency": row["payment_currency"].lower(),
+                "currency_symbol": currency_symbol(row["payment_currency"]),
+                "fiat_amount": numeric_value(row["payment_fiat_amount"]),
                 "sol_amount": f"{Decimal(row['amount_lamports']) / LAMPORTS_PER_SOL:.9f}",
                 "signature": row["signature"],
             }
@@ -816,32 +979,126 @@ async def coin_markets(
     return response.json()
 
 
-async def get_sol_ngn_rate() -> Decimal:
-    url = f"{COINGECKO_HOST}/api/v3/simple/price"
-    params = {"ids": "solana", "vs_currencies": "ngn", "include_last_updated_at": "true"}
-
+async def fetch_coingecko_json(path: str, params: dict[str, str] | None = None) -> Any:
+    url = f"{COINGECKO_HOST}/api/v3{path}"
     try:
         async with httpx.AsyncClient(timeout=15) as client:
-            response = await client.get(url, params=params, headers=coingecko_headers())
+            response = await client.get(url, params=params or {}, headers=coingecko_headers())
     except httpx.HTTPError as error:
         raise HTTPException(status_code=502, detail="CoinGecko request failed") from error
-
     if response.status_code >= 400:
         raise HTTPException(status_code=502, detail="CoinGecko returned an upstream error")
+    try:
+        return response.json()
+    except ValueError as error:
+        raise HTTPException(status_code=502, detail="CoinGecko returned invalid JSON") from error
+
+
+async def get_supported_currencies() -> list[dict[str, str]]:
+    now = time.monotonic()
+    if (
+        CURRENCY_CACHE["currencies"] is not None
+        and now - CURRENCY_CACHE["fetched_at"] < CURRENCY_CACHE_SECONDS
+    ):
+        return CURRENCY_CACHE["currencies"]
+    try:
+        supported = await fetch_coingecko_json("/simple/supported_vs_currencies")
+        if not isinstance(supported, list):
+            raise ValueError("Expected a list of supported currencies")
+        codes = sorted({str(code).lower() for code in supported} & FIAT_CURRENCY_CODES)
+        if not codes:
+            raise ValueError("CoinGecko returned no supported fiat currencies")
+        currencies = [
+            {
+                "code": code,
+                "name": CURRENCY_NAMES_AND_SYMBOLS[code][0],
+                "symbol": CURRENCY_NAMES_AND_SYMBOLS[code][1],
+            }
+            for code in codes
+        ]
+    except (HTTPException, ValueError, TypeError):
+        currencies = FALLBACK_CURRENCIES
+    CURRENCY_CACHE["currencies"] = currencies
+    CURRENCY_CACHE["fetched_at"] = now
+    return currencies
+
+
+@app.get("/api/currencies")
+async def supported_currencies() -> list[dict[str, str]]:
+    return await get_supported_currencies()
+
+
+async def get_sol_rate(currency: str) -> Decimal:
+    code = normalized_currency(currency)
+    now = time.monotonic()
+    wall_now = datetime.now(timezone.utc).timestamp()
+    cached = RATE_CACHE.get(code)
+    cached_source_timestamp = (
+        None if cached is None else cached.get("source_timestamp", cached.get("fetched_at_wall"))
+    )
+    cached_source_age = (
+        float("inf") if cached_source_timestamp is None else wall_now - cached_source_timestamp
+    )
+    if (
+        cached is not None
+        and now - cached["fetched_at"] < RATE_CACHE_SECONDS
+        and cached_source_age < RATE_MAX_AGE_SECONDS
+    ):
+        return cached["rate"]
 
     try:
-        rate = Decimal(str(response.json()["solana"]["ngn"]))
-    except (KeyError, TypeError, InvalidOperation, ValueError) as error:
-        raise HTTPException(status_code=502, detail="CoinGecko returned an invalid SOL/NGN rate") from error
+        payload = await fetch_coingecko_json(
+            "/simple/price",
+            {"ids": "solana", "vs_currencies": code, "include_last_updated_at": "true"},
+        )
+        rate = Decimal(str(payload["solana"][code]))
+        updated_at = payload["solana"].get("last_updated_at")
+        source_timestamp = wall_now if updated_at is None else float(updated_at)
+        if wall_now - source_timestamp >= RATE_MAX_AGE_SECONDS:
+            raise ValueError("CoinGecko's SOL price is older than five minutes")
+        if not rate.is_finite() or rate <= 0:
+            raise ValueError("CoinGecko returned a non-positive SOL price")
+    except (HTTPException, KeyError, TypeError, InvalidOperation, ValueError) as error:
+        if cached is not None and cached_source_age < RATE_MAX_AGE_SECONDS:
+            return cached["rate"]
+        raise HTTPException(
+            status_code=503,
+            detail=f"SOL/{code.upper()} rate unavailable: CoinGecko failed and no rate is cached within 5 minutes.",
+        ) from error
 
-    if not rate.is_finite() or rate <= 0:
-        raise HTTPException(status_code=502, detail="CoinGecko returned an invalid SOL/NGN rate")
+    RATE_CACHE[code] = {
+        "rate": rate,
+        "fetched_at": now,
+        "fetched_at_wall": wall_now,
+        "source_timestamp": source_timestamp,
+    }
     return rate
+
+
+async def get_sol_ngn_rate() -> Decimal:
+    return await get_sol_rate("ngn")
 
 
 @app.get("/api/coins/sol-ngn-rate")
 async def sol_ngn_rate() -> dict[str, str]:
     return {"rate_ngn_per_sol": str(await get_sol_ngn_rate())}
+
+
+@app.get("/api/coins/sol-rate")
+async def sol_rate(currency: str = Query("ngn", min_length=3, max_length=3)) -> dict[str, Any]:
+    code = normalized_currency(currency)
+    rate = await get_sol_rate(code)
+    usd_rate = rate if code == "usd" else await get_sol_rate("usd")
+    minimum = minimum_spray_amount(code, rate, usd_rate)
+    return {
+        "currency": code,
+        "currency_symbol": currency_symbol(code),
+        "rate": str(rate),
+        "rate_per_sol": str(rate),
+        f"rate_{code}_per_sol": str(rate),
+        "min_amount": numeric_value(minimum),
+        "min_amount_usd": 1,
+    }
 
 
 async def solana_devnet_rpc(method: str, params: list[Any]) -> Any:
@@ -951,10 +1208,16 @@ def transaction_has_expected_transfer(
 
 
 @app.post("/api/parties/{code}/payment-quotes", status_code=201)
-async def create_payment_quote(code: str, request: CreatePaymentQuoteRequest) -> dict[str, str | int]:
+async def create_payment_quote(code: str, request: CreatePaymentQuoteRequest) -> dict[str, Any]:
     normalized_code = normalize_party_code(code)
+    currency = normalized_currency(request.currency)
     if not is_solana_address(request.payer_wallet):
         raise HTTPException(status_code=422, detail="Enter a valid guest wallet address")
+    if request.amount_ngn is not None and request.fiat_amount is not None and request.amount_ngn != request.fiat_amount:
+        raise HTTPException(status_code=422, detail="Provide either amount_ngn or fiat_amount, not conflicting values")
+    amount = request.fiat_amount if request.fiat_amount is not None else request.amount_ngn
+    if amount is None:
+        raise HTTPException(status_code=422, detail="Provide fiat_amount (or legacy amount_ngn)")
 
     display_name = request.display_name.strip()
     if not display_name:
@@ -962,7 +1225,7 @@ async def create_payment_quote(code: str, request: CreatePaymentQuoteRequest) ->
 
     with database_connection() as connection:
         party = connection.execute(
-            "SELECT celebrant_wallet, ended_at FROM parties WHERE code = ?",
+            "SELECT celebrant_wallet, ended_at, currency FROM parties WHERE code = ?",
             (normalized_code,),
         ).fetchone()
     if party is None:
@@ -970,9 +1233,28 @@ async def create_payment_quote(code: str, request: CreatePaymentQuoteRequest) ->
     if party["ended_at"] is not None:
         raise HTTPException(status_code=410, detail="This party has ended")
 
-    rate = await get_sol_ngn_rate()
+    party_currency = (party["currency"] or "NGN").lower()
+
+    async def load_rate(code: str) -> Decimal:
+        return await get_sol_ngn_rate() if code == "ngn" else await get_sol_rate(code)
+
+    requested_rates = list(dict.fromkeys((currency, "usd")))
+    loaded_rates = await asyncio.gather(*(load_rate(code) for code in requested_rates))
+    rates = dict(zip(requested_rates, loaded_rates))
+    rate = rates[currency]
+    minimum = minimum_spray_amount(currency, rate, rates["usd"])
+    if amount < minimum:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Minimum spray amount for {currency.upper()} is {minimum} {currency.upper()}",
+        )
+    if currency == party_currency:
+        party_amount = amount
+    else:
+        party_rate = await load_rate(party_currency)
+        party_amount = amount * (party_rate / rate)
     amount_lamports = int(
-        ((Decimal(request.amount_ngn) / rate) * LAMPORTS_PER_SOL).to_integral_value(rounding=ROUND_CEILING)
+        ((amount / rate) * LAMPORTS_PER_SOL).to_integral_value(rounding=ROUND_CEILING)
     )
     if amount_lamports <= 0 or amount_lamports > MAX_SQLITE_INTEGER:
         raise HTTPException(status_code=422, detail="That amount is too large to quote")
@@ -986,8 +1268,9 @@ async def create_payment_quote(code: str, request: CreatePaymentQuoteRequest) ->
             """
             INSERT INTO payment_quotes (
                 quote_id, party_code, display_name, payer_wallet, celebrant_wallet,
-                amount_ngn, rate_ngn_per_sol, amount_lamports, created_at, expires_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                amount_ngn, rate_ngn_per_sol, amount_lamports, created_at, expires_at,
+                currency, fiat_amount, party_amount, rate_used
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 quote_id,
@@ -995,11 +1278,15 @@ async def create_payment_quote(code: str, request: CreatePaymentQuoteRequest) ->
                 display_name,
                 request.payer_wallet,
                 party["celebrant_wallet"],
-                request.amount_ngn,
+                int(amount),
                 str(rate),
                 amount_lamports,
                 created_at,
                 expires_at,
+                currency.upper(),
+                str(amount),
+                str(party_amount),
+                str(rate),
             ),
         )
         quote = connection.execute("SELECT * FROM payment_quotes WHERE quote_id = ?", (quote_id,)).fetchone()
@@ -1037,7 +1324,11 @@ async def confirm_payment(request: ConfirmPaymentRequest) -> dict[str, str]:
 
         if payment is None:
             connection.execute(
-                "INSERT INTO payments (signature, quote_id, status) VALUES (?, ?, 'pending')",
+                """
+                INSERT INTO payments (signature, quote_id, status, currency, fiat_amount, party_amount, rate_used)
+                SELECT ?, quote_id, 'pending', currency, fiat_amount, party_amount, rate_used
+                FROM payment_quotes WHERE quote_id = ?
+                """,
                 (request.signature, request.quote_id),
             )
         elif payment["status"] == "confirmed":
@@ -1118,12 +1409,16 @@ async def get_latest_confirmed_payment(
 async def get_party_sprays(code: str) -> list[dict[str, Any]]:
     normalized_code = normalize_party_code(code)
     with database_connection() as connection:
-        party = connection.execute("SELECT 1 FROM parties WHERE code = ?", (normalized_code,)).fetchone()
+        party = connection.execute(
+            "SELECT currency FROM parties WHERE code = ?", (normalized_code,)
+        ).fetchone()
         if party is None:
             raise HTTPException(status_code=404, detail="Party not found")
         rows = connection.execute(
             """
-            SELECT q.display_name, q.payer_wallet, q.amount_ngn, p.signature, p.confirmed_at
+            SELECT q.display_name, q.payer_wallet, q.amount_ngn,
+                COALESCE(p.party_amount, q.party_amount, q.amount_ngn) AS party_amount,
+                p.signature, p.confirmed_at
             FROM payments p
             JOIN payment_quotes q ON q.quote_id = p.quote_id
             WHERE p.status = 'confirmed'
@@ -1140,6 +1435,9 @@ async def get_party_sprays(code: str) -> list[dict[str, Any]]:
             "signature": row["signature"],
             "display_name": row["display_name"] or f"{row['payer_wallet'][:6]}...{row['payer_wallet'][-6:]}",
             "amount_ngn": row["amount_ngn"],
+            "party_amount": numeric_value(row["party_amount"]),
+            "currency": (party["currency"] or "NGN").lower(),
+            "currency_symbol": currency_symbol(party["currency"] or "NGN"),
             "confirmed_at": row["confirmed_at"],
             "explorer_url": f"https://explorer.solana.com/tx/{row['signature']}?cluster=devnet",
         }
@@ -1147,19 +1445,11 @@ async def get_party_sprays(code: str) -> list[dict[str, Any]]:
     ]
 
 
-RATE_CACHE: dict[str, Any] = {"rate": None, "fetched_at": 0.0}
-RATE_CACHE_SECONDS = 60
-
-
 async def get_cached_sol_ngn_rate() -> Decimal | None:
-    if RATE_CACHE["rate"] is not None and time.monotonic() - RATE_CACHE["fetched_at"] < RATE_CACHE_SECONDS:
-        return RATE_CACHE["rate"]
     try:
-        RATE_CACHE["rate"] = await get_sol_ngn_rate()
-        RATE_CACHE["fetched_at"] = time.monotonic()
+        return await get_sol_ngn_rate()
     except HTTPException:
-        pass  # Gifts still show when CoinGecko is briefly unavailable.
-    return RATE_CACHE["rate"]
+        return None
 
 
 @app.get("/api/parties/{code}/gifts")
@@ -1168,7 +1458,10 @@ async def get_party_gifts(code: str) -> list[dict[str, Any]]:
     with database_connection() as connection:
         rows = connection.execute(
             """
-            SELECT q.display_name, q.amount_ngn, q.amount_lamports, p.signature, p.confirmed_at
+            SELECT q.display_name, q.amount_ngn, q.amount_lamports,
+                COALESCE(p.currency, q.currency, 'NGN') AS payment_currency,
+                COALESCE(p.fiat_amount, q.fiat_amount, CAST(q.amount_ngn AS TEXT)) AS payment_fiat_amount,
+                p.signature, p.confirmed_at
             FROM payments p
             JOIN payment_quotes q ON q.quote_id = p.quote_id
             WHERE p.status = 'confirmed' AND q.party_code = ?
@@ -1183,6 +1476,9 @@ async def get_party_gifts(code: str) -> list[dict[str, Any]]:
             "signature": row["signature"],
             "display_name": row["display_name"],
             "amount_ngn": row["amount_ngn"],
+            "currency": row["payment_currency"].lower(),
+            "currency_symbol": currency_symbol(row["payment_currency"]),
+            "fiat_amount": numeric_value(row["payment_fiat_amount"]),
             "sol_amount": f"{Decimal(row['amount_lamports']) / LAMPORTS_PER_SOL:.9f}",
             "value_now_ngn": None if rate is None else int(Decimal(row["amount_lamports"]) / LAMPORTS_PER_SOL * rate),
             "confirmed_at": row["confirmed_at"],
