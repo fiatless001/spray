@@ -6,7 +6,7 @@ import { useMemo } from 'react'
 import { useAppCluster } from '@/features/cluster/data-access/cluster-provider'
 import { createSolanaClient } from '@/features/cluster/data-access/create-solana-client'
 
-export function useGetBalance(address: Address, targetCluster?: SolanaCluster) {
+export function useGetBalance(address: Address | undefined, targetCluster?: SolanaCluster) {
   const { client, cluster } = useAppCluster()
   const balanceCluster = targetCluster ?? cluster
   const balanceClient = useMemo(
@@ -15,7 +15,11 @@ export function useGetBalance(address: Address, targetCluster?: SolanaCluster) {
   )
 
   return useQuery({
-    queryFn: async () => await balanceClient.rpc.getBalance(address, { commitment: 'confirmed' }).send(),
+    enabled: Boolean(address),
+    queryFn: async () => {
+      if (!address) throw new Error('A wallet address is required to load the balance.')
+      return await balanceClient.rpc.getBalance(address, { commitment: 'confirmed' }).send()
+    },
     queryKey: ['get-balance', balanceCluster.id, balanceCluster.url, address],
   })
 }

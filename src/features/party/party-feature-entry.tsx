@@ -1,8 +1,10 @@
 import { createSolanaDevnet, useMobileWallet } from '@wallet-ui/react-native-kit'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera'
+import * as Clipboard from 'expo-clipboard'
 import * as Linking from 'expo-linking'
 import { useRouter } from 'expo-router'
+import { createMMKV } from 'react-native-mmkv'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Image, Modal, Pressable, ScrollView, Share, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -26,7 +28,8 @@ import { executePartyPayment } from '@/features/party/util/execute-party-payment
 import { retryPendingPayments, savePendingPayment } from '@/features/party/util/pending-payment'
 import { Card, Input, PrimaryButton, ScreenHeader, SprayColors } from '@/features/shell/ui/shell-ui-components'
 import { WalletUiConnectButton } from '@/features/wallet/ui/wallet-ui-connect-button'
-import { WalletFeatureBalance } from '@/features/wallet/wallet-feature-balance'
+import { useGetBalance } from '@/features/wallet/data-access/use-get-balance'
+import { LAMPORTS_PER_SOL, WalletFeatureBalance } from '@/features/wallet/wallet-feature-balance'
 
 const C = {
   bg: SprayColors.background,
@@ -54,6 +57,49 @@ function shortAddress(address: string) {
   return `${address.slice(0, 6)}...${address.slice(-6)}`
 }
 
+const partySessionStorage = createMMKV({ id: 'party-session' })
+const SAVED_JOINED_PARTY_KEY = 'saved-joined-party'
+
+interface SavedJoinedParty {
+  walletAddress: string
+  party: JoinedParty
+}
+
+function readSavedJoinedParty(): SavedJoinedParty | null {
+  const saved = partySessionStorage.getString(SAVED_JOINED_PARTY_KEY)
+  if (!saved) return null
+
+  try {
+    const parsed: unknown = JSON.parse(saved)
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      'walletAddress' in parsed &&
+      typeof parsed.walletAddress === 'string' &&
+      'party' in parsed &&
+      parsed.party &&
+      typeof parsed.party === 'object' &&
+      'code' in parsed.party &&
+      typeof parsed.party.code === 'string' &&
+      'celebrant_wallet' in parsed.party &&
+      typeof parsed.party.celebrant_wallet === 'string' &&
+      'created_at' in parsed.party &&
+      typeof parsed.party.created_at === 'string' &&
+      'display_name' in parsed.party &&
+      typeof parsed.party.display_name === 'string' &&
+      'joined_at' in parsed.party &&
+      typeof parsed.party.joined_at === 'string'
+    ) {
+      return { walletAddress: parsed.walletAddress, party: parsed.party as JoinedParty }
+    }
+  } catch (error) {
+    console.warn('Could not read the saved joined party:', error)
+  }
+
+  partySessionStorage.remove(SAVED_JOINED_PARTY_KEY)
+  return null
+}
+
 function partyCodeFromQr(data: string) {
   const match = data.trim().match(/(?:^|\/)join\/([^/?#]+)/i)
   const code = match?.[1]?.toUpperCase()
@@ -68,14 +114,16 @@ function HomeContent({
   party,
   onShareParty,
   onOpenParty,
+  partyRole,
 }: {
   connected: boolean
   connect: () => Promise<unknown>
   onCreate: () => void
   onJoin: () => void
-  party: Party | null
+  party: Party | JoinedParty | null
   onShareParty: () => void
   onOpenParty: () => void
+  partyRole: 'Hosting' | 'Joined' | null
 }) {
   return (
     <>
@@ -200,9 +248,23 @@ function HomeContent({
               <Ionicons color={SprayColors.green} name="people-outline" size={22} />
             </View>
             <View style={{ flex: 1, gap: 4 }}>
-              <Text style={{ color: C.ink, fontSize: 17, fontWeight: '900' }}>Your party</Text>
+              <Text style={{ color: C.ink, fontSize: 17, fontWeight: '900' }}>Active party</Text>
               <Text style={{ color: C.mute, fontSize: 12 }}>Party code</Text>
             </View>
+            <Text
+              style={{
+                backgroundColor: '#E8F1EB',
+                borderRadius: 16,
+                color: C.green,
+                fontSize: 11,
+                fontWeight: '800',
+                overflow: 'hidden',
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+              }}
+            >
+              {partyRole}
+            </Text>
             <Text style={{ color: C.green, fontSize: 18, fontWeight: '900', letterSpacing: 2 }}>{party.code}</Text>
           </View>
           <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -238,7 +300,9 @@ function HomeContent({
                 minHeight: 46,
               }}
             >
-              <Text style={{ color: SprayColors.white, fontSize: 14, fontWeight: '800' }}>Open</Text>
+              <Text style={{ color: SprayColors.white, fontSize: 14, fontWeight: '800' }}>
+                {partyRole === 'Joined' ? 'Rejoin' : 'Open'}
+              </Text>
               <Ionicons color={SprayColors.white} name="arrow-forward" size={17} />
             </Pressable>
           </View>
@@ -271,6 +335,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   )
   const [hostedPartyState, setHostedPartyState] = useState<{ walletAddress: string; party: Party | null } | null>(null)
   const [joinedParty, setJoinedParty] = useState<JoinedParty | null>(null)
+  const [savedJoinedParty, setSavedJoinedParty] = useState<SavedJoinedParty | null>(() => readSavedJoinedParty())
   const [partyCode, setPartyCode] = useState(initialCode ?? '')
   const [displayName, setDisplayName] = useState('')
   const [amountNaira, setAmountNaira] = useState('')
@@ -285,12 +350,21 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   const [isQuoting, setIsQuoting] = useState(false)
   const [isSendingPayment, setIsSendingPayment] = useState(false)
   const [isCheckingPayment, setIsCheckingPayment] = useState(false)
+  const [isAddressCopied, setIsAddressCopied] = useState(false)
+  const copiedAddressTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
   const walletAddress = wallet.account?.address
   const [mode, setMode] = useState<'create' | 'join' | null>(initialCode || joinOnly ? 'join' : null)
 
   useEffect(() => {
     void retryPendingPayments()
   }, [])
+
+  useEffect(
+    () => () => {
+      if (copiedAddressTimeout.current) clearTimeout(copiedAddressTimeout.current)
+    },
+    [],
+  )
 
   useEffect(() => {
     let active = true
@@ -392,6 +466,11 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   async function handleJoinParty() {
     const normalizedCode = partyCode.trim().toUpperCase()
     const normalizedName = displayName.trim()
+    const joiningWalletAddress = wallet.account?.address
+    if (!joiningWalletAddress) {
+      setFeedback({ message: 'Connect a wallet before joining a party.', kind: 'error' })
+      return
+    }
     if (!normalizedCode || !normalizedName || isJoining) {
       setFeedback({ message: 'Enter the party code and your display name.', kind: 'error' })
       return
@@ -401,6 +480,9 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     setFeedback(null)
     try {
       const result = await joinParty(normalizedCode, normalizedName)
+      const saved = { walletAddress: joiningWalletAddress, party: result }
+      partySessionStorage.set(SAVED_JOINED_PARTY_KEY, JSON.stringify(saved))
+      setSavedJoinedParty(saved)
       setPaymentQuote(null)
       setPendingSignature(null)
       setPaymentStatus(null)
@@ -455,12 +537,15 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     setPendingSignature(null)
     setPaymentStatus(null)
     setSprayModalDismissed(false)
+    setIsQuoting(false)
     setAmountNaira('')
     setFeedback(null)
     setPartyJoinSession((current) => current + 1)
   }
 
   function leaveParty() {
+    partySessionStorage.remove(SAVED_JOINED_PARTY_KEY)
+    setSavedJoinedParty(null)
     setJoinedParty(null)
     setWatchingCode(null)
     setPartyCode('')
@@ -515,26 +600,54 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     }
   }
 
+  async function copyWalletAddress() {
+    if (!walletAddress) return
+    try {
+      await Clipboard.setStringAsync(walletAddress)
+      setIsAddressCopied(true)
+      if (copiedAddressTimeout.current) clearTimeout(copiedAddressTimeout.current)
+      copiedAddressTimeout.current = setTimeout(() => setIsAddressCopied(false), 2000)
+    } catch (error) {
+      setFeedback({
+        message: error instanceof Error ? error.message : 'Could not copy the wallet address.',
+        kind: 'error',
+      })
+    }
+  }
+
   const locked = Boolean(pendingSignature) || paymentStatus === 'confirmed'
   const onDevnet = cluster.id === 'solana:devnet'
   const payerWallet = wallet.account?.address
   const isHome = mode === null && !joinOnly
-  const solNgnRate = useGetSolNgnRate(isHome && Boolean(walletAddress))
+  const solNgnRate = useGetSolNgnRate((isHome && Boolean(walletAddress)) || Boolean(joinedParty))
+  const guestBalance = useGetBalance(joinedParty ? walletAddress : undefined, devnet)
+  const rateForBalance = solNgnRate.isError ? undefined : solNgnRate.data
+  const balanceValueNgn =
+    guestBalance.data?.value !== undefined &&
+    rateForBalance !== undefined &&
+    Number.isFinite(rateForBalance) &&
+    rateForBalance > 0
+      ? (Number(guestBalance.data.value) / Number(LAMPORTS_PER_SOL)) * rateForBalance
+      : undefined
+  const isUnderfunded = balanceValueNgn !== undefined && Number.isFinite(balanceValueNgn) && balanceValueNgn < 500
+  const guestParty = walletAddress && savedJoinedParty?.walletAddress === walletAddress ? savedJoinedParty.party : null
+  const activeParty = party ?? guestParty
+  const partyRole = party ? 'Hosting' : guestParty ? 'Joined' : null
+  const quoteAmount = Number(amountNaira)
+  const canRequestQuote = Boolean(
+    joinedParty &&
+    payerWallet &&
+    onDevnet &&
+    !locked &&
+    /^\d+$/.test(amountNaira) &&
+    Number.isSafeInteger(quoteAmount) &&
+    quoteAmount >= 500,
+  )
 
   useEffect(() => {
     let active = true
-    const amount = Number(amountNaira)
-    setIsQuoting(false)
 
-    if (
-      !joinedParty ||
-      !payerWallet ||
-      !onDevnet ||
-      locked ||
-      !/^\d+$/.test(amountNaira) ||
-      !Number.isSafeInteger(amount) ||
-      amount < 500
-    ) {
+    if (!canRequestQuote || !joinedParty || !payerWallet) {
       return () => {
         active = false
       }
@@ -546,7 +659,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
       void createPaymentQuote(joinedParty.code, {
         displayName: joinedParty.display_name,
         payerWallet,
-        amountNgn: amount,
+        amountNgn: quoteAmount,
       })
         .then((quote) => {
           if (active) setPaymentQuote(quote)
@@ -568,7 +681,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
       active = false
       clearTimeout(timeout)
     }
-  }, [amountNaira, joinedParty, locked, onDevnet, payerWallet])
+  }, [canRequestQuote, joinedParty, payerWallet, quoteAmount])
 
   function handleBack() {
     if (joinOnly) {
@@ -576,7 +689,8 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
       return
     }
     if (joinedParty) {
-      leaveParty()
+      setMode(null)
+      setFeedback(null)
       return
     }
     setMode(null)
@@ -634,9 +748,26 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
             />
             <View style={{ flex: 1, gap: 3 }}>
               <Text style={{ color: SprayColors.white, fontSize: 14, fontWeight: '800' }}>Spray wallet</Text>
-              <Text style={{ color: '#C4D9CD', fontSize: 12 }}>
-                {wallet.account ? shortAddress(wallet.account.address) : 'Connect a wallet'}
-              </Text>
+              <View style={{ alignItems: 'center', flexDirection: 'row', gap: 6 }}>
+                <Text style={{ color: '#C4D9CD', fontSize: 12 }}>
+                  {wallet.account ? shortAddress(wallet.account.address) : 'Connect a wallet'}
+                </Text>
+                {wallet.account ? (
+                  <>
+                    <Pressable
+                      accessibilityLabel="Copy wallet address"
+                      accessibilityRole="button"
+                      hitSlop={8}
+                      onPress={() => void copyWalletAddress()}
+                    >
+                      <Ionicons color="#D6E8DD" name="copy-outline" size={15} />
+                    </Pressable>
+                    {isAddressCopied ? (
+                      <Text style={{ color: SprayColors.gold, fontSize: 11, fontWeight: '700' }}>Copied</Text>
+                    ) : null}
+                  </>
+                ) : null}
+              </View>
             </View>
             <Text
               style={{
@@ -720,12 +851,25 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
               connected={Boolean(wallet.account)}
               connect={wallet.connect}
               onCreate={() => setMode('create')}
-              onJoin={() => setMode('join')}
-              onOpenParty={() => setMode('create')}
-              onShareParty={() => {
-                if (party) void handleShareCode(party.code)
+              onJoin={() => {
+                setJoinedParty(null)
+                setMode('join')
               }}
-              party={party}
+              onOpenParty={() => {
+                if (guestParty) {
+                  setJoinedParty(guestParty)
+                  setPartyCode(guestParty.code)
+                  setDisplayName(guestParty.display_name)
+                  setMode('join')
+                } else {
+                  setMode('create')
+                }
+              }}
+              onShareParty={() => {
+                if (activeParty) void handleShareCode(activeParty.code)
+              }}
+              party={activeParty}
+              partyRole={partyRole}
             />
           ) : !wallet.account ? (
             <Card>
@@ -756,7 +900,12 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                     Gifts go to {shortAddress(party.celebrant_wallet)}
                   </Text>
                 </Card>
-                <PartyUiPartyScreen key={party.code} code={party.code} />
+                <Btn
+                  label={watchingCode === party.code ? 'Hide party screen' : 'Watch party screen'}
+                  onPress={() => setWatchingCode((current) => (current === party.code ? null : party.code))}
+                  quiet={watchingCode !== party.code}
+                />
+                {watchingCode === party.code ? <PartyUiPartyScreen key={party.code} code={party.code} /> : null}
               </>
             ) : (
               <Card>
@@ -814,6 +963,35 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
             </Card>
           ) : (
             <>
+              {isUnderfunded ? (
+                <Card style={{ alignItems: 'center', backgroundColor: '#FFF8E5', borderColor: '#F0D88F' }}>
+                  <Text style={{ color: C.ink, fontSize: 15, fontWeight: '800', textAlign: 'center' }}>
+                    Fund your wallet to spray
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => void copyWalletAddress()}
+                    style={{
+                      alignItems: 'center',
+                      backgroundColor: SprayColors.white,
+                      borderColor: '#E5D69E',
+                      borderRadius: 14,
+                      borderWidth: 1,
+                      flexDirection: 'row',
+                      gap: 8,
+                      justifyContent: 'center',
+                      minHeight: 44,
+                      paddingHorizontal: 16,
+                    }}
+                  >
+                    <Ionicons color={C.green} name="copy-outline" size={17} />
+                    <Text style={{ color: C.green, fontSize: 13, fontWeight: '800' }}>Copy address</Text>
+                  </Pressable>
+                  {isAddressCopied ? (
+                    <Text style={{ color: C.green, fontSize: 12, fontWeight: '700' }}>Copied</Text>
+                  ) : null}
+                </Card>
+              ) : null}
               <Card>
                 <Text style={{ color: C.ink, fontSize: 22, fontWeight: '800', textAlign: 'center' }}>
                   To: {shortAddress(joinedParty.celebrant_wallet)}
@@ -831,6 +1009,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                       onChangeText={(value) => {
                         setAmountNaira(value)
                         setPaymentQuote(null)
+                        setIsQuoting(false)
                       }}
                       placeholder="₦ 0"
                       style={{ fontSize: 34, fontWeight: '900', minHeight: 84, textAlign: 'center' }}
@@ -845,6 +1024,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                             onPress={() => {
                               setAmountNaira(String(value))
                               setPaymentQuote(null)
+                              setIsQuoting(false)
                             }}
                           />
                         </View>
@@ -875,7 +1055,12 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                   </Text>
                   {!locked ? (
                     <PrimaryButton
-                      disabled={isSendingPayment || !onDevnet || paymentQuote.payer_wallet !== wallet.account.address}
+                      disabled={
+                        isUnderfunded ||
+                        isSendingPayment ||
+                        !onDevnet ||
+                        paymentQuote.payer_wallet !== wallet.account.address
+                      }
                       label={
                         isSendingPayment
                           ? 'Waiting for wallet…'
@@ -887,7 +1072,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                 </Card>
               ) : null}
 
-              {!locked && !paymentQuote && isQuoting ? (
+              {!locked && !paymentQuote && canRequestQuote && isQuoting ? (
                 <Text style={{ color: C.mute, textAlign: 'center' }}>Getting live rate…</Text>
               ) : null}
               {pendingSignature && paymentStatus !== 'confirmed' ? (
@@ -902,24 +1087,12 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                 <Text style={{ color: '#A12A25', textAlign: 'center' }}>Choose Devnet in Settings to pay.</Text>
               ) : null}
               <View style={{ flexDirection: 'row', gap: 24, justifyContent: 'center' }}>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => setWatchingCode((current) => (current ? null : joinedParty.code))}
-                  style={{ paddingVertical: 8 }}
-                >
-                  <Text style={{ color: C.green, fontSize: 12, fontWeight: '700', textDecorationLine: 'underline' }}>
-                    {watchingCode === joinedParty.code ? 'Hide party screen' : 'Watch party screen'}
-                  </Text>
-                </Pressable>
                 <Pressable accessibilityRole="button" onPress={leaveParty} style={{ paddingVertical: 8 }}>
                   <Text style={{ color: C.green, fontSize: 12, fontWeight: '700', textDecorationLine: 'underline' }}>
                     Leave party
                   </Text>
                 </Pressable>
               </View>
-              {watchingCode === joinedParty.code ? (
-                <PartyUiPartyScreen key={joinedParty.code} code={joinedParty.code} />
-              ) : null}
             </>
           )}
 
@@ -930,7 +1103,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
           ) : null}
           {!isHome ? (
             <Text style={{ color: C.mute, fontSize: 11, textAlign: 'center' }}>
-              {(watchingCode && joinedParty?.code === watchingCode) || (mode === 'create' && party)
+              {mode === 'create' && party && watchingCode === party.code
                 ? 'Solana devnet'
                 : 'Solana devnet · Market data by CoinGecko'}
             </Text>
