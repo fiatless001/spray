@@ -16,7 +16,7 @@ export function PartyFeatureActivity() {
   const activity = useGetWalletActivity(wallet.account?.address ?? null)
 
   return (
-    <ShellUiPage header={<ScreenHeader title="Activity" subtitle="Your sprays and parties" />}>
+    <ShellUiPage header={<ScreenHeader title="Activity" subtitle="Your sprays and parties" />} scrollMode="always">
       {!wallet.account ? (
         <View style={{ gap: 12 }}>
           <Text style={{ color: SprayColors.muted }}>Connect a wallet to view its recent activity.</Text>

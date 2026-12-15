@@ -1,5 +1,4 @@
 import { createSolanaDevnet, useMobileWallet } from '@wallet-ui/react-native-kit'
-import { useQueryClient } from '@tanstack/react-query'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera'
 import * as Clipboard from 'expo-clipboard'
@@ -12,11 +11,11 @@ import {
   Image,
   Modal,
   Pressable,
-  RefreshControl,
   ScrollView,
   Share,
   Text,
   View,
+  useWindowDimensions,
   type ViewInstance,
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -134,6 +133,8 @@ function HomeContent({
   onShareParty,
   onOpenParty,
   partyRole,
+  recentActivityLimit,
+  compact,
 }: {
   connected: boolean
   connect: () => Promise<unknown>
@@ -145,9 +146,11 @@ function HomeContent({
   onShareParty: () => void
   onOpenParty: () => void
   partyRole: 'Hosting' | 'Joined' | null
+  recentActivityLimit: number
+  compact: boolean
 }) {
   return (
-    <>
+    <View style={{ flex: 1, gap: compact ? 10 : 12 }}>
       {!connected ? (
         <View
           style={{
@@ -177,7 +180,7 @@ function HomeContent({
             backgroundColor: SprayColors.dark,
             borderRadius: 22,
             flex: 1,
-            height: 176,
+            height: compact ? 148 : 176,
             overflow: 'hidden',
           }}
         >
@@ -200,7 +203,7 @@ function HomeContent({
             style={{
               flex: 1,
               justifyContent: 'space-between',
-              padding: 18,
+              padding: compact ? 14 : 18,
             }}
           >
             <Ionicons color={C.gold} name="sparkles-outline" size={28} />
@@ -277,10 +280,10 @@ function HomeContent({
             backgroundColor: '#F6E3A1',
             borderRadius: 22,
             flex: 1,
-            height: 176,
+            height: compact ? 148 : 176,
             justifyContent: 'space-between',
             overflow: 'hidden',
-            padding: 18,
+            padding: compact ? 14 : 18,
           }}
         >
           <View
@@ -308,19 +311,24 @@ function HomeContent({
           </View>
         </Pressable>
       </View>
-      {connected ? <PartyUiRecentActivity onViewAll={onViewAllActivity} walletAddress={walletAddress} /> : null}
+      <PartyUiRecentActivity
+        compact={compact}
+        limit={recentActivityLimit}
+        onViewAll={onViewAllActivity}
+        walletAddress={walletAddress}
+      />
       <Text style={{ color: C.mute, fontSize: 11, paddingBottom: 4, textAlign: 'center' }}>
         Market data by CoinGecko
       </Text>
-    </>
+    </View>
   )
 }
 
 export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCode?: string; joinOnly?: boolean }) {
   const wallet = useMobileWallet()
-  const queryClient = useQueryClient()
   const router = useRouter()
   const insets = useSafeAreaInsets()
+  const { height: windowHeight } = useWindowDimensions()
   const [cameraPermission, requestCameraPermission] = useCameraPermissions()
   const [isQrScannerOpen, setIsQrScannerOpen] = useState(false)
   const qrScanHandled = useRef(false)
@@ -358,13 +366,14 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   const [isSendingPayment, setIsSendingPayment] = useState(false)
   const [isCheckingPayment, setIsCheckingPayment] = useState(false)
   const [isAddressCopied, setIsAddressCopied] = useState(false)
-  const [isHomeRefreshing, setIsHomeRefreshing] = useState(false)
   const [isHowItWorksVisible, setIsHowItWorksVisible] = useState(false)
   const checkedWalletAddresses = useRef(new Set<string>())
   const howItWorksButtonRef = useRef<ViewInstance | null>(null)
   const copiedAddressTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
   const walletAddress = wallet.account?.address
   const [mode, setMode] = useState<'create' | 'join' | null>(initialCode || joinOnly ? 'join' : null)
+  const compactHome = windowHeight < 700
+  const recentActivityLimit = compactHome ? 2 : 3
 
   useEffect(() => {
     void retryPendingPayments()
@@ -810,25 +819,6 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
 
   const solNgnRate = useGetSolNgnRate((isHome && Boolean(walletAddress)) || Boolean(joinedParty))
   const guestBalance = useGetBalance(joinedParty ? walletAddress : undefined, devnet)
-  const refreshHome = useCallback(async () => {
-    if (!walletAddress) return
-
-    setIsHomeRefreshing(true)
-    try {
-      await Promise.all([
-        queryClient.refetchQueries({
-          queryKey: ['get-balance', devnet.id, devnet.url, walletAddress],
-          exact: true,
-        }),
-        queryClient.refetchQueries({
-          queryKey: ['wallet-activity', walletAddress],
-          type: 'active',
-        }),
-      ])
-    } finally {
-      setIsHomeRefreshing(false)
-    }
-  }, [devnet.id, devnet.url, queryClient, walletAddress])
   const rateForBalance = solNgnRate.isError ? undefined : solNgnRate.data
   const balanceValueNgn =
     guestBalance.data?.value !== undefined &&
@@ -912,7 +902,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
         backgroundColor: SprayColors.dark,
         overflow: 'hidden',
         paddingHorizontal: 20,
-        paddingBottom: 20,
+        paddingBottom: compactHome ? 14 : 20,
         paddingTop: Math.max(16, insets.top + 10),
       }}
     >
@@ -1009,7 +999,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
           </Pressable>
         </View>
       </View>
-      <View style={{ marginTop: 24 }}>
+      <View style={{ marginTop: compactHome ? 14 : 24 }}>
         {wallet.account ? (
           <WalletFeatureBalance
             account={wallet.account}
@@ -1053,27 +1043,19 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
       ) : null}
 
       <ScrollView
-        alwaysBounceVertical
-        bounces
+        alwaysBounceVertical={!isHome}
+        bounces={!isHome}
         keyboardShouldPersistTaps="handled"
-        refreshControl={
-          isHome ? (
-            <RefreshControl
-              colors={[SprayColors.green]}
-              onRefresh={() => void refreshHome()}
-              refreshing={isHomeRefreshing}
-              tintColor={SprayColors.green}
-            />
-          ) : undefined
-        }
+        scrollEnabled={!isHome}
+        showsVerticalScrollIndicator={!isHome}
         style={{ backgroundColor: C.bg, flex: 1 }}
         contentContainerStyle={{
           backgroundColor: C.bg,
           flexGrow: 1,
           gap: 18,
-          paddingBottom: isHome ? 16 : 28,
+          paddingBottom: isHome ? 0 : 28,
         }}
-        overScrollMode="always"
+        overScrollMode={isHome ? 'never' : 'always'}
       >
         {isHome ? (
           <View
@@ -1096,11 +1078,12 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                   backgroundColor: SprayColors.background,
                   borderTopLeftRadius: 28,
                   borderTopRightRadius: 28,
-                  gap: 22,
+                  flex: 1,
+                  gap: compactHome ? 10 : 12,
                   overflow: 'hidden',
                   paddingHorizontal: 20,
-                  paddingBottom: 10,
-                  paddingTop: 26,
+                  paddingBottom: compactHome ? 6 : 10,
+                  paddingTop: compactHome ? 16 : 26,
                 }
               : { gap: 16, paddingHorizontal: 18 }
           }
@@ -1133,6 +1116,8 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
               }}
               party={activeParty}
               partyRole={partyRole}
+              recentActivityLimit={recentActivityLimit}
+              compact={compactHome}
             />
           ) : !wallet.account ? (
             <Card>

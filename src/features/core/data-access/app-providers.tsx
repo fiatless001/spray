@@ -9,6 +9,7 @@ import type { PropsWithChildren, ReactNode } from 'react'
 
 import { ClusterProvider, useAppCluster } from '@/features/cluster/data-access/cluster-provider'
 import { createClusterProps } from '@/features/cluster/data-access/create-cluster-props'
+import { SprayColors } from '@/features/shell/ui/shell-ui-components'
 import { ShellUiThemeStatusBar } from '@/features/shell/ui/shell-ui-theme-status-bar'
 
 const identity: AppIdentity = { name: 'Spray', uri: 'spray://spray' }
@@ -18,7 +19,7 @@ const clusterConfig = createClusterProps()
 export function AppProviders({ children }: { children: ReactNode }) {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <SafeAreaProvider>
+      <SafeAreaProvider style={{ backgroundColor: SprayColors.background }}>
         <HeroUINativeProvider config={{ devInfo: { stylingPrinciples: false } }}>
           <QueryClientProvider client={queryClient}>
             <ClusterProvider store={clusterConfig.store}>
@@ -36,7 +37,7 @@ function AppWalletProviders({ children }: PropsWithChildren) {
 
   return (
     <MobileWalletProvider cluster={cluster} identity={identity}>
-      <View className="flex-1 bg-white dark:bg-black">
+      <View className="flex-1" style={{ backgroundColor: SprayColors.background }}>
         {children}
         <ShellUiThemeStatusBar />
       </View>

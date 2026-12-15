@@ -25,7 +25,7 @@ export function WalletFeatureProfile() {
   )
 
   return (
-    <ShellUiPage header={<ScreenHeader title="Profile" subtitle="Your Spray wallet" />}>
+    <ShellUiPage header={<ScreenHeader title="Profile" subtitle="Your Spray wallet" />} scrollMode="content">
       {wallet.account ? (
         <>
           <WalletFeatureAccount account={wallet.account} disconnect={wallet.disconnect} profileLayout />

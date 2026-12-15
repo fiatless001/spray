@@ -43,7 +43,7 @@ function activityIcon(type: WalletActivity['type']): 'arrow-up' | 'arrow-down' |
   }
 }
 
-function ActivityItem({ item }: { item: WalletActivity }) {
+function ActivityItem({ item, compact = false }: { item: WalletActivity; compact?: boolean }) {
   const partyName = item.party_name || item.party_code
   const signature = item.signature
   const hasAmount =
@@ -60,23 +60,23 @@ function ActivityItem({ item }: { item: WalletActivity }) {
       style={{
         backgroundColor: '#F4F7F5',
         borderRadius: 14,
-        minHeight: 64,
+        minHeight: compact ? 48 : 64,
         paddingHorizontal: 10,
-        paddingVertical: 10,
+        paddingVertical: compact ? 6 : 10,
       }}
     >
-      <View style={{ alignItems: 'center', flexDirection: 'row', gap: 8, minHeight: 42 }}>
+      <View style={{ alignItems: 'center', flexDirection: 'row', gap: 8, minHeight: compact ? 36 : 42 }}>
         <View
           style={{
             alignItems: 'center',
             backgroundColor: '#E8F1EB',
             borderRadius: 18,
-            height: 36,
+            height: compact ? 32 : 36,
             justifyContent: 'center',
-            width: 36,
+            width: compact ? 32 : 36,
           }}
         >
-          <Ionicons color={SprayColors.green} name={activityIcon(item.type)} size={18} />
+          <Ionicons color={SprayColors.green} name={activityIcon(item.type)} size={compact ? 16 : 18} />
         </View>
         <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
           <Text numberOfLines={1} style={{ color: SprayColors.text, fontSize: 15, fontWeight: '600' }}>
@@ -196,11 +196,12 @@ function groupActivityByDate(items: WalletActivity[]) {
   })
 }
 
-export function PartyUiActivityItems({ items }: { items: WalletActivity[] }) {
+export function PartyUiActivityItems({ items, compact = false }: { items: WalletActivity[]; compact?: boolean }) {
   return (
     <View style={{ gap: 6 }}>
       {items.map((item, index) => (
         <ActivityItem
+          compact={compact}
           key={`${item.type}-${item.signature ?? item.party_code}-${item.timestamp}-${index}`}
           item={item}
         />
@@ -209,9 +210,9 @@ export function PartyUiActivityItems({ items }: { items: WalletActivity[] }) {
   )
 }
 
-export function PartyUiActivitySkeletonList({ count = 3 }: { count?: number }) {
+export function PartyUiActivitySkeletonList({ count = 3, compact = false }: { count?: number; compact?: boolean }) {
   return (
-    <View accessibilityLabel="Loading activity" accessible style={{ gap: 8 }}>
+    <View accessibilityLabel="Loading activity" accessible style={{ gap: compact ? 6 : 8 }}>
       {Array.from({ length: count }, (_, index) => (
         <View
           key={index}
@@ -220,11 +221,18 @@ export function PartyUiActivitySkeletonList({ count = 3 }: { count?: number }) {
             borderRadius: 14,
             flexDirection: 'row',
             gap: 10,
-            minHeight: 64,
-            padding: 10,
+            minHeight: compact ? 48 : 64,
+            padding: compact ? 6 : 10,
           }}
         >
-          <View style={{ backgroundColor: '#E8F1EB', borderRadius: 18, height: 36, width: 36 }} />
+          <View
+            style={{
+              backgroundColor: '#E8F1EB',
+              borderRadius: 18,
+              height: compact ? 32 : 36,
+              width: compact ? 32 : 36,
+            }}
+          />
           <View style={{ flex: 1, gap: 8, justifyContent: 'center' }}>
             <View style={{ backgroundColor: '#E5ECE7', borderRadius: 4, height: 12, width: '58%' }} />
             <View style={{ backgroundColor: '#E5ECE7', borderRadius: 4, height: 10, width: '78%' }} />
@@ -266,14 +274,25 @@ export function PartyUiGroupedActivityItems({ items }: { items: WalletActivity[]
 export function PartyUiRecentActivity({
   walletAddress,
   onViewAll,
+  limit = 3,
+  compact = false,
 }: {
   walletAddress: string | null
   onViewAll: () => void
+  limit?: number
+  compact?: boolean
 }) {
-  const activity = useGetWalletActivity(walletAddress, 3)
+  const activity = useGetWalletActivity(walletAddress, limit)
 
   return (
-    <Card>
+    <Card
+      style={{
+        flex: 1,
+        gap: compact ? 8 : 12,
+        minHeight: 0,
+        padding: compact ? 12 : 18,
+      }}
+    >
       <View style={{ alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' }}>
         <Text style={{ color: SprayColors.text, fontSize: 18, fontWeight: '900' }}>Recent activity</Text>
         <Pressable
@@ -290,13 +309,13 @@ export function PartyUiRecentActivity({
         </Pressable>
       </View>
       {activity.isLoading ? (
-        <PartyUiActivitySkeletonList />
+        <PartyUiActivitySkeletonList compact={compact} count={limit} />
       ) : activity.isError ? (
         <Text style={{ color: '#A12A2A', fontSize: 13 }}>
           {activity.error instanceof Error ? activity.error.message : 'Could not load recent activity.'}
         </Text>
       ) : activity.data?.length ? (
-        <PartyUiActivityItems items={activity.data} />
+        <PartyUiActivityItems compact={compact} items={activity.data.slice(0, limit)} />
       ) : (
         <PartyUiEmptyActivity />
       )}

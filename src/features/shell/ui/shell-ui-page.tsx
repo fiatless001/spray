@@ -1,14 +1,17 @@
 import { ScrollView, View } from 'react-native'
-import type { PropsWithChildren, ReactNode } from 'react'
+import { useState, type PropsWithChildren, type ReactNode } from 'react'
 import { cn } from 'heroui-native/utils'
 
 import { SprayColors } from '@/features/shell/ui/shell-ui-components'
+
+type ScrollMode = 'content' | 'always' | 'default'
 
 type ShellUiPageProps = PropsWithChildren<{
   centered?: boolean
   contentClassName?: string
   contentContainerClassName?: string
   header?: ReactNode
+  scrollMode?: ScrollMode
 }>
 
 export function ShellUiPage({
@@ -16,14 +19,24 @@ export function ShellUiPage({
   contentClassName,
   contentContainerClassName,
   header,
+  scrollMode = 'default',
   children,
 }: ShellUiPageProps) {
+  const [layoutHeight, setLayoutHeight] = useState(0)
+  const [contentHeight, setContentHeight] = useState(0)
+  const scrollEnabled = scrollMode !== 'content' || contentHeight > layoutHeight
+
   return (
     <View className="flex-1" style={{ backgroundColor: SprayColors.background }}>
       <ScrollView
-        alwaysBounceVertical
-        bounces
+        alwaysBounceVertical={scrollMode === 'default'}
+        bounces={scrollMode === 'default'}
         className="flex-1"
+        onContentSizeChange={(_width, height) => setContentHeight(height)}
+        onLayout={(event) => setLayoutHeight(event.nativeEvent.layout.height)}
+        overScrollMode={scrollMode === 'default' ? 'always' : 'never'}
+        scrollEnabled={scrollEnabled}
+        showsVerticalScrollIndicator={scrollMode !== 'content' || scrollEnabled}
         style={{ backgroundColor: SprayColors.background }}
         contentContainerStyle={{ backgroundColor: SprayColors.background, flexGrow: 1, paddingBottom: 20 }}
         contentContainerClassName={cn(
@@ -34,7 +47,6 @@ export function ShellUiPage({
           contentContainerClassName,
         )}
         contentInsetAdjustmentBehavior="automatic"
-        overScrollMode="always"
       >
         {header ? (
           <>
