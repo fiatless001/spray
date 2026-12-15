@@ -2,7 +2,11 @@ import { useMobileWallet } from '@wallet-ui/react-native-kit'
 import { Text, View } from 'react-native'
 
 import { useGetWalletActivity } from '@/features/party/data-access/use-get-wallet-activity'
-import { PartyUiGroupedActivityItems } from '@/features/party/ui/party-ui-recent-activity'
+import {
+  PartyUiActivitySkeletonList,
+  PartyUiEmptyActivity,
+  PartyUiGroupedActivityItems,
+} from '@/features/party/ui/party-ui-recent-activity'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
 import { ScreenHeader, SprayColors } from '@/features/shell/ui/shell-ui-components'
 import { WalletUiConnectButton } from '@/features/wallet/ui/wallet-ui-connect-button'
@@ -19,7 +23,7 @@ export function PartyFeatureActivity() {
           <WalletUiConnectButton connect={wallet.connect}>Connect Wallet</WalletUiConnectButton>
         </View>
       ) : activity.isLoading ? (
-        <Text style={{ color: SprayColors.muted }}>Loading activity...</Text>
+        <PartyUiActivitySkeletonList count={5} />
       ) : activity.isError ? (
         <Text style={{ color: '#A12A2A' }}>
           {activity.error instanceof Error ? activity.error.message : 'Could not load activity.'}
@@ -27,7 +31,7 @@ export function PartyFeatureActivity() {
       ) : activity.data?.length ? (
         <PartyUiGroupedActivityItems items={activity.data} />
       ) : (
-        <Text style={{ color: SprayColors.muted }}>No activity yet</Text>
+        <PartyUiEmptyActivity />
       )}
     </ShellUiPage>
   )

@@ -7,8 +7,10 @@ import type { WalletActivity } from '@/features/party/data-access/party-api'
 import { Card, SprayColors } from '@/features/shell/ui/shell-ui-components'
 
 const dateTimeFormatter = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'medium',
-  timeStyle: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  month: 'short',
 })
 
 const dateFormatter = new Intl.DateTimeFormat(undefined, {
@@ -56,51 +58,75 @@ function ActivityItem({ item }: { item: WalletActivity }) {
   return (
     <View
       style={{
-        backgroundColor: '#EAF0EC',
-        borderColor: '#D5DED8',
-        borderRadius: 16,
-        borderWidth: 1,
-        minHeight: 92,
-        padding: 12,
+        backgroundColor: '#F4F7F5',
+        borderRadius: 14,
+        minHeight: 64,
+        paddingHorizontal: 10,
+        paddingVertical: 10,
       }}
     >
-      <View style={{ alignItems: 'center', flexDirection: 'row', gap: 10, minHeight: 66 }}>
+      <View style={{ alignItems: 'center', flexDirection: 'row', gap: 8, minHeight: 42 }}>
         <View
           style={{
             alignItems: 'center',
             backgroundColor: '#E8F1EB',
-            borderRadius: 20,
-            height: 40,
+            borderRadius: 18,
+            height: 36,
             justifyContent: 'center',
-            width: 40,
+            width: 36,
           }}
         >
-          <Ionicons color={SprayColors.green} name={activityIcon(item.type)} size={19} />
+          <Ionicons color={SprayColors.green} name={activityIcon(item.type)} size={18} />
         </View>
         <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
-          <Text numberOfLines={1} style={{ color: SprayColors.text, fontSize: 14, fontWeight: '800' }}>
+          <Text numberOfLines={1} style={{ color: SprayColors.text, fontSize: 15, fontWeight: '600' }}>
             {activityTitle(item.type)}
           </Text>
-          <Text numberOfLines={1} style={{ color: '#4B5563', fontSize: 12 }}>
-            {partyName}
-          </Text>
-          <Text numberOfLines={1} style={{ color: '#4B5563', fontSize: 12 }}>
-            {timestamp}
+          <Text numberOfLines={1} style={{ color: SprayColors.muted, fontSize: 12 }}>
+            {partyName ? `${partyName} · ${timestamp}` : timestamp}
           </Text>
         </View>
-        <View style={{ alignItems: 'flex-end', gap: 2, width: 104 }}>
+        <View style={{ alignItems: 'flex-end', gap: 2 }}>
           {hasAmount ? (
             <>
               <Text
                 numberOfLines={1}
-                style={{ color: amountColor, fontSize: 13, fontWeight: '800', textAlign: 'right' }}
+                style={{ color: amountColor, fontSize: 15, fontWeight: '600', textAlign: 'right' }}
               >
                 {amountPrefix}₦{item.amount_ngn?.toLocaleString('en-NG')}
               </Text>
-              <Text style={{ color: '#4B5563', fontSize: 11 }}>{Number(item.sol_amount).toFixed(4)} SOL</Text>
+              <View style={{ alignItems: 'center', flexDirection: 'row', gap: 4 }}>
+                <Text numberOfLines={1} style={{ color: SprayColors.muted, fontSize: 12 }}>
+                  {Number(item.sol_amount).toFixed(4)} SOL
+                </Text>
+                {signature ? (
+                  <Pressable
+                    accessibilityRole="link"
+                    accessibilityLabel="Verify transaction"
+                    onPress={() =>
+                      void Linking.openURL(
+                        `https://explorer.solana.com/tx/${encodeURIComponent(signature)}?cluster=devnet`,
+                      )
+                    }
+                    hitSlop={4}
+                    style={{
+                      alignItems: 'center',
+                      backgroundColor: '#E8F1EB',
+                      borderRadius: 12,
+                      flexDirection: 'row',
+                      gap: 3,
+                      paddingHorizontal: 6,
+                      paddingVertical: 2,
+                    }}
+                  >
+                    <Ionicons color={SprayColors.green} name="open-outline" size={11} />
+                    <Text style={{ color: SprayColors.green, fontSize: 10, fontWeight: '700' }}>Verify</Text>
+                  </Pressable>
+                ) : null}
+              </View>
             </>
           ) : null}
-          {signature ? (
+          {!hasAmount && signature ? (
             <Pressable
               accessibilityRole="link"
               accessibilityLabel="Verify transaction"
@@ -172,13 +198,52 @@ function groupActivityByDate(items: WalletActivity[]) {
 
 export function PartyUiActivityItems({ items }: { items: WalletActivity[] }) {
   return (
-    <View style={{ gap: 10 }}>
+    <View style={{ gap: 6 }}>
       {items.map((item, index) => (
         <ActivityItem
           key={`${item.type}-${item.signature ?? item.party_code}-${item.timestamp}-${index}`}
           item={item}
         />
       ))}
+    </View>
+  )
+}
+
+export function PartyUiActivitySkeletonList({ count = 3 }: { count?: number }) {
+  return (
+    <View accessibilityLabel="Loading activity" accessible style={{ gap: 8 }}>
+      {Array.from({ length: count }, (_, index) => (
+        <View
+          key={index}
+          style={{
+            backgroundColor: '#F4F7F5',
+            borderRadius: 14,
+            flexDirection: 'row',
+            gap: 10,
+            minHeight: 64,
+            padding: 10,
+          }}
+        >
+          <View style={{ backgroundColor: '#E8F1EB', borderRadius: 18, height: 36, width: 36 }} />
+          <View style={{ flex: 1, gap: 8, justifyContent: 'center' }}>
+            <View style={{ backgroundColor: '#E5ECE7', borderRadius: 4, height: 12, width: '58%' }} />
+            <View style={{ backgroundColor: '#E5ECE7', borderRadius: 4, height: 10, width: '78%' }} />
+          </View>
+          <View style={{ alignSelf: 'center', backgroundColor: '#E5ECE7', borderRadius: 4, height: 12, width: 54 }} />
+        </View>
+      ))}
+    </View>
+  )
+}
+
+export function PartyUiEmptyActivity() {
+  return (
+    <View style={{ alignItems: 'center', gap: 6, paddingVertical: 10 }}>
+      <Ionicons color={SprayColors.green} name="sparkles-outline" size={20} />
+      <Text style={{ color: SprayColors.text, fontSize: 14, fontWeight: '700' }}>No sprays yet</Text>
+      <Text style={{ color: SprayColors.muted, fontSize: 12, textAlign: 'center' }}>
+        Host or join a party to get started
+      </Text>
     </View>
   )
 }
@@ -225,7 +290,7 @@ export function PartyUiRecentActivity({
         </Pressable>
       </View>
       {activity.isLoading ? (
-        <Text style={{ color: SprayColors.muted, fontSize: 13 }}>Loading activity...</Text>
+        <PartyUiActivitySkeletonList />
       ) : activity.isError ? (
         <Text style={{ color: '#A12A2A', fontSize: 13 }}>
           {activity.error instanceof Error ? activity.error.message : 'Could not load recent activity.'}
@@ -233,7 +298,7 @@ export function PartyUiRecentActivity({
       ) : activity.data?.length ? (
         <PartyUiActivityItems items={activity.data} />
       ) : (
-        <Text style={{ color: SprayColors.muted, fontSize: 13 }}>No activity yet</Text>
+        <PartyUiEmptyActivity />
       )}
     </Card>
   )

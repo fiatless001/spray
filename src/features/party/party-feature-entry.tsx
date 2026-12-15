@@ -7,12 +7,24 @@ import * as Linking from 'expo-linking'
 import { useRouter } from 'expo-router'
 import { createMMKV } from 'react-native-mmkv'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Image, Modal, Pressable, RefreshControl, ScrollView, Share, Text, View } from 'react-native'
+import {
+  Alert,
+  Image,
+  Modal,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  Share,
+  Text,
+  View,
+  type ViewInstance,
+} from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { useAppCluster } from '@/features/cluster/data-access/cluster-provider'
 import { PartyUiPartyScreen } from '@/features/party/ui/party-ui-party-screen'
 import { PartyUiRecentActivity } from '@/features/party/ui/party-ui-recent-activity'
+import { hasSeenHowItWorks, markHowItWorksSeen, PartyUiHowItWorks } from '@/features/party/ui/party-ui-how-it-works'
 import { PartyUiQrCode } from '@/features/party/ui/party-ui-qr-code'
 import {
   confirmPayment,
@@ -347,6 +359,9 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   const [isCheckingPayment, setIsCheckingPayment] = useState(false)
   const [isAddressCopied, setIsAddressCopied] = useState(false)
   const [isHomeRefreshing, setIsHomeRefreshing] = useState(false)
+  const [isHowItWorksVisible, setIsHowItWorksVisible] = useState(false)
+  const checkedWalletAddresses = useRef(new Set<string>())
+  const howItWorksButtonRef = useRef<ViewInstance | null>(null)
   const copiedAddressTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
   const walletAddress = wallet.account?.address
   const [mode, setMode] = useState<'create' | 'join' | null>(initialCode || joinOnly ? 'join' : null)
@@ -752,6 +767,47 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   const onDevnet = cluster.id === 'solana:devnet'
   const payerWallet = wallet.account?.address
   const isHome = mode === null && !joinOnly
+
+  useEffect(() => {
+    if (!isHome || !walletAddress || checkedWalletAddresses.current.has(walletAddress)) return
+
+    let active = true
+
+    void hasSeenHowItWorks(walletAddress)
+      .then((hasSeen) => {
+        if (active) {
+          checkedWalletAddresses.current.add(walletAddress)
+          if (!hasSeen) setIsHowItWorksVisible(true)
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          checkedWalletAddresses.current.add(walletAddress)
+          setIsHowItWorksVisible(true)
+          Alert.alert(
+            'Could not load guide status',
+            error instanceof Error ? error.message : 'The how-it-works guide will still be shown.',
+          )
+        }
+      })
+
+    return () => {
+      active = false
+    }
+  }, [isHome, walletAddress])
+
+  function dismissHowItWorks() {
+    setIsHowItWorksVisible(false)
+    if (!walletAddress) return
+
+    void markHowItWorksSeen(walletAddress).catch((error: unknown) => {
+      Alert.alert(
+        'Could not save guide status',
+        error instanceof Error ? error.message : 'The guide may appear again next time.',
+      )
+    })
+  }
+
   const solNgnRate = useGetSolNgnRate((isHome && Boolean(walletAddress)) || Boolean(joinedParty))
   const guestBalance = useGetBalance(joinedParty ? walletAddress : undefined, devnet)
   const refreshHome = useCallback(async () => {
@@ -932,6 +988,26 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
         >
           DEVNET
         </Text>
+        <View collapsable={false} ref={howItWorksButtonRef}>
+          <Pressable
+            accessibilityLabel="How it works"
+            accessibilityRole="button"
+            hitSlop={8}
+            onPress={() => setIsHowItWorksVisible(true)}
+            style={{
+              alignItems: 'center',
+              backgroundColor: '#1C704B',
+              borderColor: '#4B8669',
+              borderRadius: 18,
+              borderWidth: 1,
+              height: 36,
+              justifyContent: 'center',
+              width: 36,
+            }}
+          >
+            <Ionicons color={SprayColors.white} name="help" size={20} />
+          </Pressable>
+        </View>
       </View>
       <View style={{ marginTop: 24 }}>
         {wallet.account ? (
@@ -954,7 +1030,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   ) : null
 
   return (
-    <View style={{ backgroundColor: isHome ? SprayColors.dark : C.bg, flex: 1 }}>
+    <View style={{ backgroundColor: C.bg, flex: 1 }}>
       {!isHome ? (
         <ScreenHeader
           title={screenTitle}
@@ -977,6 +1053,8 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
       ) : null}
 
       <ScrollView
+        alwaysBounceVertical
+        bounces
         keyboardShouldPersistTaps="handled"
         refreshControl={
           isHome ? (
@@ -988,26 +1066,40 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
             />
           ) : undefined
         }
-        style={{ flex: 1 }}
+        style={{ backgroundColor: C.bg, flex: 1 }}
         contentContainerStyle={{
-          flexGrow: isHome ? 1 : undefined,
+          backgroundColor: C.bg,
+          flexGrow: 1,
           gap: 18,
-          paddingBottom: isHome ? Math.max(insets.bottom + 96, 120) : 28,
+          paddingBottom: isHome ? 16 : 28,
         }}
+        overScrollMode="always"
       >
+        {isHome ? (
+          <View
+            pointerEvents="none"
+            style={{
+              backgroundColor: SprayColors.dark,
+              height: 300,
+              left: 0,
+              position: 'absolute',
+              right: 0,
+              top: -300,
+            }}
+          />
+        ) : null}
         {homeHeader}
         <View
           style={
             isHome
               ? {
-                  backgroundColor: SprayColors.white,
+                  backgroundColor: SprayColors.background,
                   borderTopLeftRadius: 28,
                   borderTopRightRadius: 28,
-                  flexGrow: 1,
                   gap: 22,
                   overflow: 'hidden',
                   paddingHorizontal: 20,
-                  paddingBottom: 28,
+                  paddingBottom: 10,
                   paddingTop: 26,
                 }
               : { gap: 16, paddingHorizontal: 18 }
@@ -1386,6 +1478,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
           </View>
         </Modal>
       ) : null}
+      <PartyUiHowItWorks onDismiss={dismissHowItWorks} targetRef={howItWorksButtonRef} visible={isHowItWorksVisible} />
     </View>
   )
 }

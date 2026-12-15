@@ -2,11 +2,12 @@ import * as SystemUI from 'expo-system-ui'
 import { useEffect } from 'react'
 import { Uniwind } from 'uniwind'
 
+import { SprayColors } from '@/features/shell/ui/shell-ui-components'
+
 export type Theme = 'dark' | 'light' | 'system'
 export type ThemeOption = { label: string; name: Theme }
 
 const ACTIVE_TINT = '#0F5C3A'
-const BG_LIGHT = '#F6F8F7'
 const FG_LIGHT = '#10231A'
 const MUTED_LIGHT = '#66756C'
 
@@ -42,7 +43,7 @@ export function setTheme(_theme: Theme) {
 }
 
 export function useTheme(): UseThemeResult {
-  const backgroundColor = BG_LIGHT
+  const backgroundColor = SprayColors.background
   const foregroundColor = FG_LIGHT
   const mutedColor = MUTED_LIGHT
 

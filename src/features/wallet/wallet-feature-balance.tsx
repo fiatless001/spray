@@ -83,10 +83,18 @@ export function WalletFeatureBalance({
               />
             </Pressable>
           </View>
-          <Text style={{ color: SprayColors.white, fontSize: 34, fontWeight: '900' }}>
-            {isBalanceVisible ? balanceText : '••••'}
-          </Text>
-          {fiatBalanceText ? (
+          {balance.isPending ? (
+            <View
+              accessibilityLabel="Loading balance"
+              accessible
+              style={{ backgroundColor: 'rgba(255, 255, 255, 0.18)', borderRadius: 7, height: 40, width: 154 }}
+            />
+          ) : (
+            <Text style={{ color: SprayColors.white, fontSize: 34, fontWeight: '900' }}>
+              {isBalanceVisible ? balanceText : '••••'}
+            </Text>
+          )}
+          {fiatBalanceText && !balance.isPending ? (
             <Text style={{ color: '#D6E8DD', fontSize: 14, fontWeight: '600' }}>
               {isBalanceVisible ? fiatBalanceText : '≈ ₦••••'}
             </Text>
@@ -116,7 +124,15 @@ export function WalletFeatureBalance({
           <View style={{ alignItems: 'center', flexDirection: 'row', gap: 10 }}>
             <Text style={{ color: SprayColors.muted, fontSize: 13 }}>Devnet balance</Text>
             <View style={{ flex: 1 }} />
-            <Text style={{ color: SprayColors.text, fontSize: 14, fontWeight: '700' }}>{balanceText}</Text>
+            {balance.isPending ? (
+              <View
+                accessibilityLabel="Loading balance"
+                accessible
+                style={{ backgroundColor: '#E8F1EB', borderRadius: 4, height: 14, width: 76 }}
+              />
+            ) : (
+              <Text style={{ color: SprayColors.text, fontSize: 14, fontWeight: '700' }}>{balanceText}</Text>
+            )}
             <Pressable
               accessibilityLabel="Refresh balance"
               accessibilityRole="button"
@@ -175,7 +191,20 @@ export function WalletFeatureBalance({
           </View>
         </View>
         <View className="gap-1">
-          <Text style={{ color: foreground, fontSize: isHero ? 30 : 24, fontWeight: '900' }}>{balanceText}</Text>
+          {balance.isPending ? (
+            <View
+              accessibilityLabel="Loading balance"
+              accessible
+              style={{
+                backgroundColor: isHero ? 'rgba(255, 255, 255, 0.18)' : '#E8F1EB',
+                borderRadius: 5,
+                height: isHero ? 36 : 29,
+                width: isHero ? 154 : 124,
+              }}
+            />
+          ) : (
+            <Text style={{ color: foreground, fontSize: isHero ? 30 : 24, fontWeight: '900' }}>{balanceText}</Text>
+          )}
           {isStale ? <Text style={{ color: secondary, fontSize: 12 }}>Last known value; refresh failed</Text> : null}
         </View>
       </SprayCard>

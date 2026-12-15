@@ -40,21 +40,21 @@ function AppTabs() {
         }}
       />
       <Tabs.Screen
-        name="profile"
-        options={{
-          tabBarIcon: ({ color, focused, size }) => (
-            <Ionicons color={color as string} name={focused ? 'person' : 'person-outline'} size={size} />
-          ),
-          title: 'Profile',
-        }}
-      />
-      <Tabs.Screen
         name="activity"
         options={{
           tabBarIcon: ({ color, focused, size }) => (
             <Ionicons color={color as string} name={focused ? 'time' : 'time-outline'} size={size} />
           ),
           title: 'Activity',
+        }}
+      />
+      <Tabs.Screen
+        name="profile"
+        options={{
+          tabBarIcon: ({ color, focused, size }) => (
+            <Ionicons color={color as string} name={focused ? 'person' : 'person-outline'} size={size} />
+          ),
+          title: 'Profile',
         }}
       />
       <Tabs.Screen

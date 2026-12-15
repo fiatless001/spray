@@ -20,20 +20,41 @@ export function ShellUiPage({
 }: ShellUiPageProps) {
   return (
     <View className="flex-1" style={{ backgroundColor: SprayColors.background }}>
-      {header}
       <ScrollView
+        alwaysBounceVertical
+        bounces
         className="flex-1"
-        contentContainerStyle={{ flexGrow: 1 }}
+        style={{ backgroundColor: SprayColors.background }}
+        contentContainerStyle={{ backgroundColor: SprayColors.background, flexGrow: 1, paddingBottom: 20 }}
         contentContainerClassName={cn(
-          'gap-6 px-4 py-2',
+          header ? 'px-4 pb-2' : 'gap-6 px-4 py-2',
           {
             'flex-grow justify-center ': centered,
           },
           contentContainerClassName,
         )}
         contentInsetAdjustmentBehavior="automatic"
+        overScrollMode="always"
       >
-        <View className={cn('gap-6', contentClassName)}>{children}</View>
+        {header ? (
+          <>
+            <View
+              pointerEvents="none"
+              style={{
+                backgroundColor: SprayColors.green,
+                height: 300,
+                left: -16,
+                position: 'absolute',
+                right: -16,
+                top: -300,
+              }}
+            />
+            <View style={{ marginHorizontal: -16 }}>{header}</View>
+          </>
+        ) : null}
+        <View className={cn('gap-6', contentClassName)} style={header ? { paddingTop: 8 } : undefined}>
+          {children}
+        </View>
       </ScrollView>
     </View>
   )
