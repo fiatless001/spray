@@ -345,6 +345,8 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   const wallet = useMobileWallet()
   const router = useRouter()
   const insets = useSafeAreaInsets()
+  const [scrollLayoutHeight, setScrollLayoutHeight] = useState(0)
+  const [scrollContentHeight, setScrollContentHeight] = useState(0)
   const { currencyCode } = useCurrency()
   const { height: windowHeight } = useWindowDimensions()
   const [cameraPermission, requestCameraPermission] = useCameraPermissions()
@@ -506,18 +508,6 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     } catch (error) {
       setFeedback({
         message: error instanceof Error ? error.message : 'Could not share the TV link.',
-        kind: 'error',
-      })
-    }
-  }
-
-  async function handleCopyTvLink(code: string) {
-    try {
-      await Clipboard.setStringAsync(`https://spray-kxxs.onrender.com/tv/${code}`)
-      setFeedback({ message: 'TV link copied.', kind: 'success' })
-    } catch (error) {
-      setFeedback({
-        message: error instanceof Error ? error.message : 'Could not copy the TV link.',
         kind: 'error',
       })
     }
@@ -1076,6 +1066,8 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     </View>
   ) : null
 
+  const canScroll = !isHome && scrollContentHeight > scrollLayoutHeight + 1
+
   return (
     <View style={{ backgroundColor: C.bg, flex: 1 }}>
       {!isHome ? (
@@ -1100,11 +1092,13 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
       ) : null}
 
       <ScrollView
-        alwaysBounceVertical={!isHome}
-        bounces={!isHome}
+        alwaysBounceVertical={canScroll}
+        bounces={canScroll}
         keyboardShouldPersistTaps="handled"
-        scrollEnabled={!isHome}
-        showsVerticalScrollIndicator={!isHome}
+        onContentSizeChange={(_width, height) => setScrollContentHeight(height)}
+        onLayout={(event) => setScrollLayoutHeight(event.nativeEvent.layout.height)}
+        scrollEnabled={canScroll}
+        showsVerticalScrollIndicator={canScroll}
         style={{ backgroundColor: C.bg, flex: 1 }}
         contentContainerStyle={{
           backgroundColor: C.bg,
@@ -1112,7 +1106,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
           gap: 18,
           paddingBottom: isHome ? 0 : 28,
         }}
-        overScrollMode={isHome ? 'never' : 'always'}
+        overScrollMode={canScroll ? 'always' : 'never'}
       >
         {isHome ? (
           <View
@@ -1201,13 +1195,8 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                     {party.code}
                   </Text>
                   <Btn label="Share code" onPress={() => void handleShareCode(party.code)} quiet />
-                  <View style={{ flexDirection: 'row', gap: 8, width: '100%' }}>
-                    <View style={{ flex: 1 }}>
-                      <Btn label="Show on TV" onPress={() => void handleShareTv(party.code)} />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Btn label="Copy TV link" onPress={() => void handleCopyTvLink(party.code)} quiet />
-                    </View>
+                  <View style={{ width: '100%' }}>
+                    <Btn label="Show on TV" onPress={() => void handleShareTv(party.code)} />
                   </View>
                   <Text style={{ color: C.mute, fontSize: 13 }}>
                     Gifts go to {shortAddress(party.celebrant_wallet)}
