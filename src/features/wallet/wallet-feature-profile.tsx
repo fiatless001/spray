@@ -7,7 +7,7 @@ import { useAppCluster } from '@/features/cluster/data-access/cluster-provider'
 import { useCurrency } from '@/features/currency/data-access/currency-context'
 import { formatMoney } from '@/features/currency/data-access/format-money'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
-import { Input, ScreenHeader, SprayColors } from '@/features/shell/ui/shell-ui-components'
+import { Card, Input, ScreenHeader, SprayColors } from '@/features/shell/ui/shell-ui-components'
 import { WalletFeatureAccount, WalletFeatureDisconnectButton } from '@/features/wallet/wallet-feature-account'
 import { WalletFeatureBalance } from '@/features/wallet/wallet-feature-balance'
 import { WalletUiConnectButton } from '@/features/wallet/ui/wallet-ui-connect-button'
@@ -41,38 +41,36 @@ export function WalletFeatureProfile() {
 
   return (
     <ShellUiPage header={<ScreenHeader title="Profile" subtitle="Your Spray wallet" />} scrollMode="content">
-      <Pressable
-        accessibilityRole="button"
-        onPress={() => {
-          setCurrencyError(null)
-          setCurrencySearch('')
-          setIsCurrencySheetOpen(true)
-          void loadCurrencies()
-        }}
-        style={{
-          alignItems: 'center',
-          backgroundColor: SprayColors.white,
-          borderColor: '#E5ECE7',
-          borderRadius: 16,
-          borderWidth: 1,
-          flexDirection: 'row',
-          gap: 12,
-          minHeight: 64,
-          paddingHorizontal: 16,
-        }}
-      >
-        <View style={{ flex: 1, gap: 3 }}>
-          <Text style={{ color: SprayColors.text, fontSize: 15, fontWeight: '800' }}>Currency</Text>
-          <Text style={{ color: SprayColors.muted, fontSize: 13 }}>
-            {currencyCode} · {selectedCurrency.symbol}
-          </Text>
-        </View>
-        <Ionicons color={SprayColors.muted} name="chevron-forward" size={20} />
-      </Pressable>
       {wallet.account ? (
         <>
           <WalletFeatureAccount account={wallet.account} disconnect={wallet.disconnect} profileLayout />
           <WalletFeatureBalance account={wallet.account} cluster={devnet} />
+          <Card style={{ gap: 0, padding: 0 }}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                setCurrencyError(null)
+                setCurrencySearch('')
+                setIsCurrencySheetOpen(true)
+                void loadCurrencies()
+              }}
+              style={{
+                alignItems: 'center',
+                flexDirection: 'row',
+                gap: 12,
+                minHeight: 64,
+                paddingHorizontal: 16,
+              }}
+            >
+              <View style={{ flex: 1, gap: 3 }}>
+                <Text style={{ color: SprayColors.text, fontSize: 15, fontWeight: '800' }}>Currency</Text>
+                <Text style={{ color: SprayColors.muted, fontSize: 13 }}>
+                  {currencyCode} · {selectedCurrency.symbol}
+                </Text>
+              </View>
+              <Ionicons color={SprayColors.muted} name="chevron-forward" size={20} />
+            </Pressable>
+          </Card>
           <WalletFeatureDisconnectButton disconnect={wallet.disconnect} />
         </>
       ) : (

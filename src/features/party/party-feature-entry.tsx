@@ -1383,7 +1383,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                     {sprayPresets.length ? (
                       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                         {sprayPresets.map((value) => (
-                          <View key={value} style={{ flex: 1 }}>
+                          <View key={value} style={{ minWidth: '31%', width: '31%' }}>
                             <Btn
                               quiet
                               label={formatMoney(value, currencyCode)}

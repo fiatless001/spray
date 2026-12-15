@@ -59,7 +59,9 @@ export function WalletFeatureBalance({
       ? (Number(value) / Number(LAMPORTS_PER_SOL)) * ratePerSol
       : undefined
   const fiatBalanceText =
-    fiatValue !== undefined && Number.isFinite(fiatValue) ? `≈ ${formatMoney(fiatValue, currencyCode)}` : undefined
+    fiatValue !== undefined && Number.isFinite(fiatValue)
+      ? `≈ ${formatMoney(fiatValue >= 100 ? Math.round(fiatValue) : fiatValue, currencyCode)}`
+      : undefined
 
   if (isHeader) {
     return (
