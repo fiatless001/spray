@@ -36,6 +36,16 @@ export interface ConfirmedPayment {
   confirmed_at: string
 }
 
+export interface WalletActivity {
+  type: 'spray_sent' | 'spray_received' | 'party_hosted' | 'party_joined'
+  timestamp: string
+  party_code: string
+  party_name: string | null
+  amount_ngn: number | null
+  sol_amount: string | null
+  signature: string | null
+}
+
 const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://10.0.2.2:8000'
 
 async function readResponse<T>(response: Response): Promise<T> {
@@ -94,13 +104,19 @@ export async function getSolNgnRate(): Promise<number> {
   return rate
 }
 
-export async function joinParty(code: string, displayName: string): Promise<JoinedParty> {
+export async function joinParty(code: string, displayName: string, walletAddress: string): Promise<JoinedParty> {
   const response = await fetch(`${API_URL}/api/parties/${encodeURIComponent(code)}/guests`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ display_name: displayName }),
+    body: JSON.stringify({ display_name: displayName, wallet_address: walletAddress }),
   })
   return readResponse<JoinedParty>(response)
+}
+
+export async function getWalletActivity(walletAddress: string, limit?: number): Promise<WalletActivity[]> {
+  const query = limit === undefined ? '' : `?limit=${encodeURIComponent(limit)}`
+  const response = await fetch(`${API_URL}/api/activity/${encodeURIComponent(walletAddress)}${query}`)
+  return readResponse<WalletActivity[]>(response)
 }
 
 export async function createPaymentQuote(

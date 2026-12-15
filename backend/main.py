@@ -65,7 +65,8 @@ def initialize_database() -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 party_code TEXT NOT NULL REFERENCES parties(code),
                 display_name TEXT NOT NULL,
-                joined_at TEXT NOT NULL
+                joined_at TEXT NOT NULL,
+                wallet_address TEXT
             );
             CREATE TABLE IF NOT EXISTS payment_quotes (
                 quote_id TEXT PRIMARY KEY,
@@ -88,12 +89,15 @@ def initialize_database() -> None:
             """
         )
         party_columns = {row["name"] for row in connection.execute("PRAGMA table_info(parties)")}
+        guest_columns = {row["name"] for row in connection.execute("PRAGMA table_info(guests)")}
         if "host_name" not in party_columns:
             connection.execute("ALTER TABLE parties ADD COLUMN host_name TEXT")
         if "party_name" not in party_columns:
             connection.execute("ALTER TABLE parties ADD COLUMN party_name TEXT")
         if "ended_at" not in party_columns:
             connection.execute("ALTER TABLE parties ADD COLUMN ended_at TEXT")
+        if "wallet_address" not in guest_columns:
+            connection.execute("ALTER TABLE guests ADD COLUMN wallet_address TEXT")
 
 
 if os.getenv("DATABASE_URL"):
@@ -125,6 +129,7 @@ class CreatePartyRequest(BaseModel):
 
 class JoinPartyRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=40)
+    wallet_address: str | None = Field(default=None, min_length=32, max_length=44)
 
 
 class EndPartyRequest(BaseModel):
@@ -338,6 +343,8 @@ async def join_party(code: str, request: JoinPartyRequest) -> dict[str, str | No
     display_name = request.display_name.strip()
     if not display_name:
         raise HTTPException(status_code=422, detail="Enter a display name")
+    if request.wallet_address is not None and not is_solana_address(request.wallet_address):
+        raise HTTPException(status_code=422, detail="Enter a valid guest wallet address")
 
     joined_at = utc_timestamp()
     with database_connection() as connection:
@@ -351,8 +358,8 @@ async def join_party(code: str, request: JoinPartyRequest) -> dict[str, str | No
             raise HTTPException(status_code=410, detail="This party has ended")
 
         connection.execute(
-            "INSERT INTO guests (party_code, display_name, joined_at) VALUES (?, ?, ?)",
-            (normalized_code, display_name, joined_at),
+            "INSERT INTO guests (party_code, display_name, joined_at, wallet_address) VALUES (?, ?, ?, ?)",
+            (normalized_code, display_name, joined_at, request.wallet_address),
         )
 
     return {
@@ -363,6 +370,88 @@ async def join_party(code: str, request: JoinPartyRequest) -> dict[str, str | No
         "display_name": display_name,
         "joined_at": joined_at,
     }
+
+
+@app.get("/api/activity/{wallet_address}")
+async def get_wallet_activity(
+    wallet_address: str,
+    limit: int | None = Query(default=None, ge=1, le=500),
+) -> list[dict[str, Any]]:
+    if not is_solana_address(wallet_address):
+        raise HTTPException(status_code=422, detail="Enter a valid wallet address")
+
+    with database_connection() as connection:
+        sprays = connection.execute(
+            """
+            SELECT p.signature, p.confirmed_at, q.payer_wallet, q.amount_ngn,
+                q.amount_lamports, party.code AS party_code, party.party_name
+            FROM payments p
+            JOIN payment_quotes q ON q.quote_id = p.quote_id
+            JOIN parties party ON party.code = q.party_code
+            WHERE p.status = 'confirmed'
+                AND p.confirmed_at IS NOT NULL
+                AND (q.payer_wallet = ? OR q.celebrant_wallet = ?)
+            """,
+            (wallet_address, wallet_address),
+        ).fetchall()
+        hosted_parties = connection.execute(
+            """
+            SELECT code AS party_code, party_name, created_at AS activity_at
+            FROM parties
+            WHERE celebrant_wallet = ?
+            """,
+            (wallet_address,),
+        ).fetchall()
+        joined_parties = connection.execute(
+            """
+            SELECT party.code AS party_code, party.party_name, guests.joined_at AS activity_at
+            FROM guests
+            JOIN parties party ON party.code = guests.party_code
+            WHERE guests.wallet_address = ?
+            """,
+            (wallet_address,),
+        ).fetchall()
+
+    activity: list[dict[str, Any]] = []
+    for row in sprays:
+        activity.append(
+            {
+                "type": "spray_sent" if row["payer_wallet"] == wallet_address else "spray_received",
+                "timestamp": row["confirmed_at"],
+                "party_code": row["party_code"],
+                "party_name": row["party_name"],
+                "amount_ngn": row["amount_ngn"],
+                "sol_amount": f"{Decimal(row['amount_lamports']) / LAMPORTS_PER_SOL:.9f}",
+                "signature": row["signature"],
+            }
+        )
+    for row in hosted_parties:
+        activity.append(
+            {
+                "type": "party_hosted",
+                "timestamp": row["activity_at"],
+                "party_code": row["party_code"],
+                "party_name": row["party_name"],
+                "amount_ngn": None,
+                "sol_amount": None,
+                "signature": None,
+            }
+        )
+    for row in joined_parties:
+        activity.append(
+            {
+                "type": "party_joined",
+                "timestamp": row["activity_at"],
+                "party_code": row["party_code"],
+                "party_name": row["party_name"],
+                "amount_ngn": None,
+                "sol_amount": None,
+                "signature": None,
+            }
+        )
+
+    activity.sort(key=lambda item: item["timestamp"], reverse=True)
+    return activity if limit is None else activity[:limit]
 
 
 @app.get("/api/coins/markets")

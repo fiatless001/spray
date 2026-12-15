@@ -1,0 +1,240 @@
+import Ionicons from '@expo/vector-icons/Ionicons'
+import * as Linking from 'expo-linking'
+import { Pressable, Text, View } from 'react-native'
+
+import { useGetWalletActivity } from '@/features/party/data-access/use-get-wallet-activity'
+import type { WalletActivity } from '@/features/party/data-access/party-api'
+import { Card, SprayColors } from '@/features/shell/ui/shell-ui-components'
+
+const dateTimeFormatter = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+})
+
+const dateFormatter = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium',
+})
+
+function activityTitle(type: WalletActivity['type']) {
+  switch (type) {
+    case 'spray_sent':
+      return 'Spray sent'
+    case 'spray_received':
+      return 'Spray received'
+    case 'party_hosted':
+      return 'Party hosted'
+    case 'party_joined':
+      return 'Party joined'
+  }
+}
+
+function activityIcon(type: WalletActivity['type']): 'arrow-up' | 'arrow-down' | 'sparkles' | 'people' {
+  switch (type) {
+    case 'spray_sent':
+      return 'arrow-up'
+    case 'spray_received':
+      return 'arrow-down'
+    case 'party_hosted':
+      return 'sparkles'
+    case 'party_joined':
+      return 'people'
+  }
+}
+
+function ActivityItem({ item }: { item: WalletActivity }) {
+  const partyName = item.party_name || item.party_code
+  const signature = item.signature
+  const hasAmount =
+    (item.type === 'spray_sent' || item.type === 'spray_received') &&
+    item.amount_ngn !== null &&
+    item.sol_amount !== null
+  const amountPrefix = item.type === 'spray_sent' ? '-' : '+'
+  const amountColor = item.type === 'spray_received' ? SprayColors.green : SprayColors.text
+  const timestampDate = new Date(item.timestamp)
+  const timestamp = Number.isNaN(timestampDate.getTime()) ? 'Unknown date' : dateTimeFormatter.format(timestampDate)
+
+  return (
+    <View
+      style={{
+        backgroundColor: '#EAF0EC',
+        borderColor: '#D5DED8',
+        borderRadius: 16,
+        borderWidth: 1,
+        minHeight: 92,
+        padding: 12,
+      }}
+    >
+      <View style={{ alignItems: 'center', flexDirection: 'row', gap: 10, minHeight: 66 }}>
+        <View
+          style={{
+            alignItems: 'center',
+            backgroundColor: '#E8F1EB',
+            borderRadius: 20,
+            height: 40,
+            justifyContent: 'center',
+            width: 40,
+          }}
+        >
+          <Ionicons color={SprayColors.green} name={activityIcon(item.type)} size={19} />
+        </View>
+        <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
+          <Text numberOfLines={1} style={{ color: SprayColors.text, fontSize: 14, fontWeight: '800' }}>
+            {activityTitle(item.type)}
+          </Text>
+          <Text numberOfLines={1} style={{ color: '#4B5563', fontSize: 12 }}>
+            {partyName}
+          </Text>
+          <Text numberOfLines={1} style={{ color: '#4B5563', fontSize: 12 }}>
+            {timestamp}
+          </Text>
+        </View>
+        <View style={{ alignItems: 'flex-end', gap: 2, width: 104 }}>
+          {hasAmount ? (
+            <>
+              <Text
+                numberOfLines={1}
+                style={{ color: amountColor, fontSize: 13, fontWeight: '800', textAlign: 'right' }}
+              >
+                {amountPrefix}₦{item.amount_ngn?.toLocaleString('en-NG')}
+              </Text>
+              <Text style={{ color: '#4B5563', fontSize: 11 }}>{Number(item.sol_amount).toFixed(4)} SOL</Text>
+            </>
+          ) : null}
+          {signature ? (
+            <Pressable
+              accessibilityRole="link"
+              accessibilityLabel="Verify transaction"
+              onPress={() =>
+                void Linking.openURL(`https://explorer.solana.com/tx/${encodeURIComponent(signature)}?cluster=devnet`)
+              }
+              hitSlop={4}
+              style={{
+                alignItems: 'center',
+                backgroundColor: '#E8F1EB',
+                borderRadius: 12,
+                flexDirection: 'row',
+                gap: 3,
+                paddingHorizontal: 7,
+                paddingVertical: 3,
+              }}
+            >
+              <Ionicons color={SprayColors.green} name="open-outline" size={12} />
+              <Text style={{ color: SprayColors.green, fontSize: 10, fontWeight: '700' }}>Verify</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+    </View>
+  )
+}
+
+function getActivityDateKey(timestamp: string) {
+  const date = new Date(timestamp)
+  if (Number.isNaN(date.getTime())) return 'unknown'
+
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
+}
+
+function groupActivityByDate(items: WalletActivity[]) {
+  const groups = new Map<string, WalletActivity[]>()
+
+  for (const item of items) {
+    const key = getActivityDateKey(item.timestamp)
+    const group = groups.get(key)
+    if (group) {
+      group.push(item)
+    } else {
+      groups.set(key, [item])
+    }
+  }
+
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const yesterday = new Date(today)
+  yesterday.setDate(yesterday.getDate() - 1)
+
+  return Array.from(groups, ([key, groupItems]) => {
+    if (key === 'unknown') return { dateKey: key, items: groupItems, title: 'Unknown date' }
+
+    const date = new Date(groupItems[0].timestamp)
+    const day = new Date(date)
+    day.setHours(0, 0, 0, 0)
+    const title =
+      day.getTime() === today.getTime()
+        ? 'Today'
+        : day.getTime() === yesterday.getTime()
+          ? 'Yesterday'
+          : dateFormatter.format(date)
+
+    return { dateKey: key, items: groupItems, title }
+  })
+}
+
+export function PartyUiActivityItems({ items }: { items: WalletActivity[] }) {
+  return (
+    <View style={{ gap: 10 }}>
+      {items.map((item, index) => (
+        <ActivityItem
+          key={`${item.type}-${item.signature ?? item.party_code}-${item.timestamp}-${index}`}
+          item={item}
+        />
+      ))}
+    </View>
+  )
+}
+
+export function PartyUiGroupedActivityItems({ items }: { items: WalletActivity[] }) {
+  const groups = groupActivityByDate(items)
+
+  return (
+    <View style={{ gap: 18 }}>
+      {groups.map((group) => (
+        <View key={group.dateKey} style={{ gap: 8 }}>
+          <Text style={{ color: SprayColors.muted, fontSize: 13, fontWeight: '800' }}>{group.title}</Text>
+          <PartyUiActivityItems items={group.items} />
+        </View>
+      ))}
+    </View>
+  )
+}
+
+export function PartyUiRecentActivity({
+  walletAddress,
+  onViewAll,
+}: {
+  walletAddress: string | null
+  onViewAll: () => void
+}) {
+  const activity = useGetWalletActivity(walletAddress, 3)
+
+  return (
+    <Card>
+      <View style={{ alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={{ color: SprayColors.text, fontSize: 18, fontWeight: '900' }}>Recent activity</Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={onViewAll}
+          style={{
+            backgroundColor: '#E8F1EB',
+            borderRadius: 18,
+            paddingHorizontal: 13,
+            paddingVertical: 9,
+          }}
+        >
+          <Text style={{ color: SprayColors.green, fontSize: 13, fontWeight: '800' }}>View all</Text>
+        </Pressable>
+      </View>
+      {activity.isLoading ? (
+        <Text style={{ color: SprayColors.muted, fontSize: 13 }}>Loading activity...</Text>
+      ) : activity.isError ? (
+        <Text style={{ color: '#A12A2A', fontSize: 13 }}>
+          {activity.error instanceof Error ? activity.error.message : 'Could not load recent activity.'}
+        </Text>
+      ) : activity.data?.length ? (
+        <PartyUiActivityItems items={activity.data} />
+      ) : (
+        <Text style={{ color: SprayColors.muted, fontSize: 13 }}>No activity yet</Text>
+      )}
+    </Card>
+  )
+}

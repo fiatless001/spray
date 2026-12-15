@@ -45,8 +45,10 @@ def initialize_database():
                 id BIGSERIAL PRIMARY KEY,
                 party_code TEXT NOT NULL REFERENCES parties(code),
                 display_name TEXT NOT NULL,
-                joined_at TEXT NOT NULL
+                joined_at TEXT NOT NULL,
+                wallet_address TEXT
             );
+            ALTER TABLE guests ADD COLUMN IF NOT EXISTS wallet_address TEXT;
             CREATE TABLE IF NOT EXISTS payment_quotes (
                 quote_id TEXT PRIMARY KEY,
                 party_code TEXT NOT NULL REFERENCES parties(code),

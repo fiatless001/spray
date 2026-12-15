@@ -1,4 +1,5 @@
 import { createSolanaDevnet, useMobileWallet } from '@wallet-ui/react-native-kit'
+import { useQueryClient } from '@tanstack/react-query'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera'
 import * as Clipboard from 'expo-clipboard'
@@ -6,11 +7,12 @@ import * as Linking from 'expo-linking'
 import { useRouter } from 'expo-router'
 import { createMMKV } from 'react-native-mmkv'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Image, Modal, Pressable, ScrollView, Share, Text, View } from 'react-native'
+import { Alert, Image, Modal, Pressable, RefreshControl, ScrollView, Share, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { useAppCluster } from '@/features/cluster/data-access/cluster-provider'
 import { PartyUiPartyScreen } from '@/features/party/ui/party-ui-party-screen'
+import { PartyUiRecentActivity } from '@/features/party/ui/party-ui-recent-activity'
 import { PartyUiQrCode } from '@/features/party/ui/party-ui-qr-code'
 import {
   confirmPayment,
@@ -111,6 +113,8 @@ function partyCodeFromQr(data: string) {
 function HomeContent({
   connected,
   connect,
+  walletAddress,
+  onViewAllActivity,
   onCreate,
   onJoin,
   party,
@@ -120,6 +124,8 @@ function HomeContent({
 }: {
   connected: boolean
   connect: () => Promise<unknown>
+  walletAddress: string | null
+  onViewAllActivity: () => void
   onCreate: () => void
   onJoin: () => void
   party: Party | JoinedParty | null
@@ -289,6 +295,7 @@ function HomeContent({
           </View>
         </Pressable>
       </View>
+      {connected ? <PartyUiRecentActivity onViewAll={onViewAllActivity} walletAddress={walletAddress} /> : null}
       <Text style={{ color: C.mute, fontSize: 11, paddingBottom: 4, textAlign: 'center' }}>
         Market data by CoinGecko
       </Text>
@@ -298,6 +305,7 @@ function HomeContent({
 
 export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCode?: string; joinOnly?: boolean }) {
   const wallet = useMobileWallet()
+  const queryClient = useQueryClient()
   const router = useRouter()
   const insets = useSafeAreaInsets()
   const [cameraPermission, requestCameraPermission] = useCameraPermissions()
@@ -335,6 +343,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   const [isSendingPayment, setIsSendingPayment] = useState(false)
   const [isCheckingPayment, setIsCheckingPayment] = useState(false)
   const [isAddressCopied, setIsAddressCopied] = useState(false)
+  const [isHomeRefreshing, setIsHomeRefreshing] = useState(false)
   const copiedAddressTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
   const walletAddress = wallet.account?.address
   const [mode, setMode] = useState<'create' | 'join' | null>(initialCode || joinOnly ? 'join' : null)
@@ -499,7 +508,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     setIsJoining(true)
     setFeedback(null)
     try {
-      const result = await joinParty(normalizedCode, normalizedName)
+      const result = await joinParty(normalizedCode, normalizedName, joiningWalletAddress)
       const saved = { walletAddress: joiningWalletAddress, party: result }
       partySessionStorage.set(SAVED_JOINED_PARTY_KEY, JSON.stringify(saved))
       setSavedJoinedParty(saved)
@@ -680,6 +689,25 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   const isHome = mode === null && !joinOnly
   const solNgnRate = useGetSolNgnRate((isHome && Boolean(walletAddress)) || Boolean(joinedParty))
   const guestBalance = useGetBalance(joinedParty ? walletAddress : undefined, devnet)
+  const refreshHome = useCallback(async () => {
+    if (!walletAddress) return
+
+    setIsHomeRefreshing(true)
+    try {
+      await Promise.all([
+        queryClient.refetchQueries({
+          queryKey: ['get-balance', devnet.id, devnet.url, walletAddress],
+          exact: true,
+        }),
+        queryClient.refetchQueries({
+          queryKey: ['wallet-activity', walletAddress],
+          type: 'active',
+        }),
+      ])
+    } finally {
+      setIsHomeRefreshing(false)
+    }
+  }, [devnet.id, devnet.url, queryClient, walletAddress])
   const rateForBalance = solNgnRate.isError ? undefined : solNgnRate.data
   const balanceValueNgn =
     guestBalance.data?.value !== undefined &&
@@ -757,111 +785,112 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
 
   const screenTitle =
     mode === 'create' ? 'Celebrant' : mode === 'join' ? (joinedParty ? 'Spray a gift' : 'Join party') : 'Spray'
+  const homeHeader = isHome ? (
+    <View
+      style={{
+        backgroundColor: SprayColors.dark,
+        overflow: 'hidden',
+        paddingHorizontal: 20,
+        paddingBottom: 20,
+        paddingTop: Math.max(16, insets.top + 10),
+      }}
+    >
+      <View
+        pointerEvents="none"
+        style={{
+          backgroundColor: '#FFFFFF',
+          borderRadius: 120,
+          height: 240,
+          opacity: 0.045,
+          position: 'absolute',
+          right: -85,
+          top: -105,
+          width: 240,
+        }}
+      />
+      <View
+        pointerEvents="none"
+        style={{
+          borderColor: '#FFFFFF',
+          borderRadius: 90,
+          borderWidth: 1,
+          height: 180,
+          opacity: 0.07,
+          position: 'absolute',
+          right: 68,
+          top: 76,
+          width: 180,
+        }}
+      />
+      <View style={{ alignItems: 'center', flexDirection: 'row', gap: 11 }}>
+        <Image
+          accessibilityLabel="Spray"
+          resizeMode="cover"
+          source={require('../../../assets/spray-icon.png')}
+          style={{ borderColor: '#FFFFFF', borderRadius: 14, borderWidth: 1, height: 46, width: 46 }}
+        />
+        <View style={{ flex: 1, gap: 3 }}>
+          <Text style={{ color: SprayColors.white, fontSize: 14, fontWeight: '800' }}>Spray wallet</Text>
+          <View style={{ alignItems: 'center', flexDirection: 'row', gap: 6 }}>
+            <Text style={{ color: '#C4D9CD', fontSize: 12 }}>
+              {wallet.account ? shortAddress(wallet.account.address) : 'Connect a wallet'}
+            </Text>
+            {wallet.account ? (
+              <>
+                <Pressable
+                  accessibilityLabel="Copy wallet address"
+                  accessibilityRole="button"
+                  hitSlop={8}
+                  onPress={() => void copyWalletAddress()}
+                >
+                  <Ionicons color="#D6E8DD" name="copy-outline" size={15} />
+                </Pressable>
+                {isAddressCopied ? (
+                  <Text style={{ color: SprayColors.gold, fontSize: 11, fontWeight: '700' }}>Copied</Text>
+                ) : null}
+              </>
+            ) : null}
+          </View>
+        </View>
+        <Text
+          style={{
+            backgroundColor: '#1C704B',
+            borderRadius: 20,
+            color: '#E9F4EC',
+            fontSize: 10,
+            fontWeight: '800',
+            letterSpacing: 0.8,
+            overflow: 'hidden',
+            paddingHorizontal: 10,
+            paddingVertical: 6,
+          }}
+        >
+          DEVNET
+        </Text>
+      </View>
+      <View style={{ marginTop: 24 }}>
+        {wallet.account ? (
+          <WalletFeatureBalance
+            account={wallet.account}
+            cluster={devnet}
+            rateNgnPerSol={solNgnRate.isError ? undefined : solNgnRate.data}
+            variant="header"
+          />
+        ) : (
+          <View style={{ gap: 5 }}>
+            <Text style={{ color: '#D6E8DD', fontSize: 14, fontWeight: '700' }}>Your balance</Text>
+            <Text style={{ color: SprayColors.white, fontSize: 20, fontWeight: '800' }}>
+              Connect a wallet to view SOL
+            </Text>
+          </View>
+        )}
+      </View>
+    </View>
+  ) : null
 
   return (
     <View style={{ backgroundColor: isHome ? SprayColors.dark : C.bg, flex: 1 }}>
-      {isHome ? (
-        <View
-          style={{
-            backgroundColor: SprayColors.dark,
-            overflow: 'hidden',
-            paddingHorizontal: 20,
-            paddingBottom: 48,
-            paddingTop: Math.max(16, insets.top + 10),
-          }}
-        >
-          <View
-            pointerEvents="none"
-            style={{
-              backgroundColor: '#FFFFFF',
-              borderRadius: 120,
-              height: 240,
-              opacity: 0.045,
-              position: 'absolute',
-              right: -85,
-              top: -105,
-              width: 240,
-            }}
-          />
-          <View
-            pointerEvents="none"
-            style={{
-              borderColor: '#FFFFFF',
-              borderRadius: 90,
-              borderWidth: 1,
-              height: 180,
-              opacity: 0.07,
-              position: 'absolute',
-              right: 68,
-              top: 76,
-              width: 180,
-            }}
-          />
-          <View style={{ alignItems: 'center', flexDirection: 'row', gap: 11 }}>
-            <Image
-              accessibilityLabel="Spray"
-              resizeMode="cover"
-              source={require('../../../assets/spray-icon.png')}
-              style={{ borderColor: '#FFFFFF', borderRadius: 14, borderWidth: 1, height: 46, width: 46 }}
-            />
-            <View style={{ flex: 1, gap: 3 }}>
-              <Text style={{ color: SprayColors.white, fontSize: 14, fontWeight: '800' }}>Spray wallet</Text>
-              <View style={{ alignItems: 'center', flexDirection: 'row', gap: 6 }}>
-                <Text style={{ color: '#C4D9CD', fontSize: 12 }}>
-                  {wallet.account ? shortAddress(wallet.account.address) : 'Connect a wallet'}
-                </Text>
-                {wallet.account ? (
-                  <>
-                    <Pressable
-                      accessibilityLabel="Copy wallet address"
-                      accessibilityRole="button"
-                      hitSlop={8}
-                      onPress={() => void copyWalletAddress()}
-                    >
-                      <Ionicons color="#D6E8DD" name="copy-outline" size={15} />
-                    </Pressable>
-                    {isAddressCopied ? (
-                      <Text style={{ color: SprayColors.gold, fontSize: 11, fontWeight: '700' }}>Copied</Text>
-                    ) : null}
-                  </>
-                ) : null}
-              </View>
-            </View>
-            <Text
-              style={{
-                backgroundColor: '#1C704B',
-                borderRadius: 20,
-                color: '#E9F4EC',
-                fontSize: 10,
-                fontWeight: '800',
-                letterSpacing: 0.8,
-                overflow: 'hidden',
-                paddingHorizontal: 10,
-                paddingVertical: 6,
-              }}
-            >
-              DEVNET
-            </Text>
-          </View>
-          <View style={{ marginTop: 24 }}>
-            {wallet.account ? (
-              <WalletFeatureBalance
-                account={wallet.account}
-                cluster={devnet}
-                rateNgnPerSol={solNgnRate.isError ? undefined : solNgnRate.data}
-                variant="header"
-              />
-            ) : (
-              <View style={{ gap: 5 }}>
-                <Text style={{ color: '#D6E8DD', fontSize: 14, fontWeight: '700' }}>Your balance</Text>
-                <Text style={{ color: SprayColors.white, fontSize: 20, fontWeight: '800' }}>
-                  Connect a wallet to view SOL
-                </Text>
-              </View>
-            )}
-          </View>
-        </View>
-      ) : (
+      {!isHome ? (
         <ScreenHeader
           title={screenTitle}
           subtitle={wallet.account ? shortAddress(wallet.account.address) : 'Celebrate together. Make it rain.'}
@@ -880,13 +909,28 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
             </View>
           }
         />
-      )}
+      ) : null}
 
       <ScrollView
         keyboardShouldPersistTaps="handled"
-        style={{ flex: 1, marginTop: isHome ? -28 : 0 }}
-        contentContainerStyle={{ flexGrow: isHome ? 1 : undefined, gap: 18, paddingBottom: isHome ? 0 : 28 }}
+        refreshControl={
+          isHome ? (
+            <RefreshControl
+              colors={[SprayColors.green]}
+              onRefresh={() => void refreshHome()}
+              refreshing={isHomeRefreshing}
+              tintColor={SprayColors.green}
+            />
+          ) : undefined
+        }
+        style={{ flex: 1 }}
+        contentContainerStyle={{
+          flexGrow: isHome ? 1 : undefined,
+          gap: 18,
+          paddingBottom: isHome ? Math.max(insets.bottom + 96, 120) : 28,
+        }}
       >
+        {homeHeader}
         <View
           style={
             isHome
@@ -908,6 +952,8 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
             <HomeContent
               connected={Boolean(wallet.account)}
               connect={wallet.connect}
+              onViewAllActivity={() => router.push('/activity')}
+              walletAddress={wallet.account?.address ?? null}
               onCreate={() => setMode('create')}
               onJoin={() => {
                 setJoinedParty(null)

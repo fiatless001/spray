@@ -82,6 +82,64 @@ class PartyApiTests(unittest.TestCase):
             connection.close()
         self.assertEqual(guest, ("Ada",))
 
+    def test_wallet_activity_includes_confirmed_sprays_and_party_membership(self) -> None:
+        host_wallet = encode_base58(bytes(range(1, 33)))
+        guest_wallet = encode_base58(bytes(range(33, 65)))
+        payer_wallet = encode_base58(bytes(range(65, 97)))
+        signature = encode_base58(bytes(range(97, 161)))
+
+        with TestClient(app) as client:
+            hosted = client.post(
+                "/api/parties",
+                json={"celebrant_wallet": host_wallet, "party_name": "Hosted party"},
+            ).json()
+            joined = client.post(
+                "/api/parties",
+                json={"celebrant_wallet": payer_wallet, "party_name": "Joined party"},
+            ).json()
+            join_response = client.post(
+                f"/api/parties/{joined['code']}/guests",
+                json={"display_name": "Guest", "wallet_address": guest_wallet},
+            )
+            self.assertEqual(join_response.status_code, 201)
+
+            with patch("main.get_sol_ngn_rate", new_callable=AsyncMock, return_value=Decimal("2000000")):
+                quote = client.post(
+                    f"/api/parties/{hosted['code']}/payment-quotes",
+                    json={"display_name": "Guest", "payer_wallet": guest_wallet, "amount_ngn": 5000},
+                ).json()
+            transaction = self.make_transaction(quote, signature, guest_wallet, host_wallet, 2_500_000)
+            with (
+                patch(
+                    "main.get_devnet_signature_status",
+                    new_callable=AsyncMock,
+                    return_value={"confirmationStatus": "confirmed", "err": None},
+                ),
+                patch("main.get_devnet_transaction", new_callable=AsyncMock, return_value=transaction),
+            ):
+                confirmation = client.post(
+                    "/api/payments/confirm",
+                    json={"quote_id": quote["quote_id"], "signature": signature},
+                )
+
+            guest_activity = client.get(f"/api/activity/{guest_wallet}")
+            host_activity = client.get(f"/api/activity/{host_wallet}")
+            limited_activity = client.get(f"/api/activity/{guest_wallet}", params={"limit": 1})
+
+        self.assertEqual(confirmation.status_code, 200)
+        self.assertEqual(
+            {item["type"] for item in guest_activity.json()},
+            {"spray_sent", "party_joined"},
+        )
+        self.assertEqual(guest_activity.json()[0]["type"], "spray_sent")
+        self.assertEqual(guest_activity.json()[0]["party_name"], "Hosted party")
+        self.assertEqual(guest_activity.json()[0]["signature"], signature)
+        self.assertEqual(guest_activity.json()[0]["amount_ngn"], 5000)
+        self.assertEqual(guest_activity.json()[1]["type"], "party_joined")
+        self.assertEqual(host_activity.json()[0]["type"], "spray_received")
+        self.assertEqual(host_activity.json()[1]["type"], "party_hosted")
+        self.assertEqual(len(limited_activity.json()), 1)
+
     def test_startup_migrates_existing_party_table(self) -> None:
         wallet = "11111111111111111111111111111111"
         connection = sqlite3.connect(self.database_path)
@@ -96,8 +154,22 @@ class PartyApiTests(unittest.TestCase):
                 """
             )
             connection.execute(
+                """
+                CREATE TABLE guests (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    party_code TEXT NOT NULL REFERENCES parties(code),
+                    display_name TEXT NOT NULL,
+                    joined_at TEXT NOT NULL
+                )
+                """
+            )
+            connection.execute(
                 "INSERT INTO parties (code, celebrant_wallet, created_at) VALUES (?, ?, ?)",
                 ("234567", wallet, "2024-01-01T00:00:00Z"),
+            )
+            connection.execute(
+                "INSERT INTO guests (party_code, display_name, joined_at) VALUES (?, ?, ?)",
+                ("234567", "Ada", "2024-01-02T00:00:00Z"),
             )
             connection.commit()
         finally:
@@ -109,6 +181,14 @@ class PartyApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(response.json()["host_name"])
         self.assertIsNone(response.json()["party_name"])
+        connection = sqlite3.connect(self.database_path)
+        try:
+            guest_columns = {row[1] for row in connection.execute("PRAGMA table_info(guests)")}
+            guest = connection.execute("SELECT display_name FROM guests").fetchone()
+        finally:
+            connection.close()
+        self.assertIn("wallet_address", guest_columns)
+        self.assertEqual(guest, ("Ada",))
 
     def test_rejects_invalid_wallet_and_unknown_party(self) -> None:
         with TestClient(app) as client:

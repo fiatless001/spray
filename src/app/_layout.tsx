@@ -49,6 +49,15 @@ function AppTabs() {
         }}
       />
       <Tabs.Screen
+        name="activity"
+        options={{
+          tabBarIcon: ({ color, focused, size }) => (
+            <Ionicons color={color as string} name={focused ? 'time' : 'time-outline'} size={size} />
+          ),
+          title: 'Activity',
+        }}
+      />
+      <Tabs.Screen
         name="tools"
         options={{
           href: null,
