@@ -1,0 +1,476 @@
+﻿
+===== src/features/shell/ui/shell-ui-components.tsx =====
+
+import Ionicons from '@expo/vector-icons/Ionicons'
+import type { ComponentProps, PropsWithChildren, ReactNode } from 'react'
+import type { TextInputProps, ViewStyle } from 'react-native'
+import { Pressable, Text, TextInput, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
+
+export const SprayColors = {
+  background: '#F6F8F7',
+  dark: '#0A3D27',
+  gold: '#F2C14E',
+  green: '#0F5C3A',
+  muted: '#66756C',
+  text: '#10231A',
+  white: '#FFFFFF',
+} as const
+
+type IconName = ComponentProps<typeof Ionicons>['name']
+
+export function ScreenHeader({
+  title,
+  subtitle,
+  onBack,
+  right,
+}: {
+  title: string
+  subtitle?: string
+  onBack?: () => void
+  right?: ReactNode
+}) {
+  const insets = useSafeAreaInsets()
+
+  return (
+    <View
+      style={{
+        alignItems: 'center',
+        backgroundColor: SprayColors.green,
+        borderBottomLeftRadius: 28,
+        borderBottomRightRadius: 28,
+        flexDirection: 'row',
+        gap: 12,
+        minHeight: 92,
+        paddingHorizontal: 20,
+        paddingBottom: 18,
+        paddingTop: Math.max(18, insets.top + 10),
+      }}
+    >
+      {onBack ? (
+        <Pressable accessibilityLabel="Go back" accessibilityRole="button" hitSlop={10} onPress={onBack}>
+          <Ionicons color={SprayColors.white} name="arrow-back" size={24} />
+        </Pressable>
+      ) : null}
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={{ color: SprayColors.white, fontSize: 22, fontWeight: '800' }}>{title}</Text>
+        {subtitle ? <Text style={{ color: '#D6E8DD', fontSize: 13 }}>{subtitle}</Text> : null}
+      </View>
+      {right}
+    </View>
+  )
+}
+
+export function Card({ children, style }: PropsWithChildren<{ style?: ViewStyle }>) {
+  return (
+    <View
+      style={[
+        {
+          backgroundColor: SprayColors.white,
+          borderRadius: 20,
+          elevation: 3,
+          gap: 12,
+          padding: 18,
+          shadowColor: '#0A3D27',
+          shadowOffset: { height: 5, width: 0 },
+          shadowOpacity: 0.08,
+          shadowRadius: 14,
+        },
+        style,
+      ]}
+    >
+      {children}
+    </View>
+  )
+}
+
+export function PrimaryButton({
+  label,
+  onPress,
+  disabled = false,
+  variant = 'primary',
+  icon,
+}: {
+  label: string
+  onPress: () => void
+  disabled?: boolean
+  variant?: 'primary' | 'soft' | 'outline'
+  icon?: IconName
+}) {
+  const backgroundColor = variant === 'primary' ? SprayColors.green : variant === 'soft' ? '#E8F1EB' : 'transparent'
+  const foregroundColor = variant === 'primary' ? SprayColors.white : SprayColors.green
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      disabled={disabled}
+      onPress={onPress}
+      style={{
+        alignItems: 'center',
+        backgroundColor,
+        borderColor: variant === 'outline' ? '#C9D8CE' : backgroundColor,
+        borderRadius: 28,
+        borderWidth: 1,
+        flexDirection: 'row',
+        gap: 8,
+        height: 52,
+        justifyContent: 'center',
+        opacity: disabled ? 0.55 : 1,
+        paddingHorizontal: 20,
+      }}
+    >
+      {icon ? <Ionicons color={foregroundColor} name={icon} size={20} /> : null}
+      <Text style={{ color: foregroundColor, fontSize: 16, fontWeight: '800' }}>{label}</Text>
+    </Pressable>
+  )
+}
+
+export function Input({ style, ...props }: TextInputProps) {
+  return (
+    <TextInput
+      placeholderTextColor="#849188"
+      style={[
+        {
+          backgroundColor: SprayColors.white,
+          borderColor: '#DCE5DF',
+          borderRadius: 16,
+          borderWidth: 1,
+          color: SprayColors.text,
+          fontSize: 16,
+          minHeight: 52,
+          paddingHorizontal: 16,
+          paddingVertical: 12,
+        },
+        style,
+      ]}
+      {...props}
+    />
+  )
+}
+
+export function ListRow({
+  title,
+  subtitle,
+  amount,
+  icon,
+  initial,
+  onPress,
+  highlighted = false,
+}: {
+  title: string
+  subtitle?: string
+  amount?: string
+  icon?: IconName
+  initial?: string
+  onPress?: () => void
+  highlighted?: boolean
+}) {
+  const content = (
+    <View
+      style={{
+        alignItems: 'center',
+        backgroundColor: highlighted ? '#FFF8E5' : SprayColors.white,
+        borderColor: highlighted ? '#F0D88F' : '#E5ECE7',
+        borderRadius: 18,
+        borderWidth: 1,
+        flexDirection: 'row',
+        gap: 12,
+        minHeight: 72,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+      }}
+    >
+      <View
+        style={{
+          alignItems: 'center',
+          backgroundColor: highlighted ? '#F6E5B6' : '#E8F1EB',
+          borderRadius: 22,
+          height: 42,
+          justifyContent: 'center',
+          width: 42,
+        }}
+      >
+        {icon ? (
+          <Ionicons color={SprayColors.green} name={icon} size={20} />
+        ) : (
+          <Text style={{ color: SprayColors.green, fontSize: 15, fontWeight: '800' }}>
+            {(initial ?? title.slice(0, 1)).toUpperCase()}
+          </Text>
+        )}
+      </View>
+      <View style={{ flex: 1, gap: 3 }}>
+        <Text numberOfLines={1} style={{ color: SprayColors.text, fontSize: 15, fontWeight: '800' }}>
+          {title}
+        </Text>
+        {subtitle ? <Text style={{ color: SprayColors.muted, fontSize: 12, lineHeight: 17 }}>{subtitle}</Text> : null}
+      </View>
+      {amount ? <Text style={{ color: SprayColors.green, fontSize: 14, fontWeight: '900' }}>{amount}</Text> : null}
+    </View>
+  )
+
+  return onPress ? (
+    <Pressable accessibilityRole="link" onPress={onPress}>
+      {content}
+    </Pressable>
+  ) : (
+    content
+  )
+}
+
+===== src/app/_layout.tsx =====
+
+import '../global.css'
+
+import Ionicons from '@expo/vector-icons/Ionicons'
+import { Tabs } from 'expo-router/js-tabs'
+import { AppProviders } from '@/features/core/data-access/app-providers'
+import { useTheme } from '@/features/shell/data-access/use-theme'
+
+export default function Layout() {
+  return (
+    <AppProviders>
+      <AppTabs />
+    </AppProviders>
+  )
+}
+
+function AppTabs() {
+  const { backgroundColor, isDark, mutedColor, tintColor } = useTheme()
+
+  return (
+    <Tabs
+      screenOptions={{
+        headerShown: false,
+        sceneStyle: { backgroundColor },
+        tabBarActiveTintColor: tintColor,
+        tabBarHideOnKeyboard: true,
+        tabBarInactiveTintColor: mutedColor,
+        tabBarStyle: {
+          backgroundColor,
+          borderTopColor: isDark ? '#1F2937' : '#E5E7EB',
+        },
+      }}
+    >
+      <Tabs.Screen
+        name="(wallet)"
+        options={{
+          tabBarIcon: ({ color, focused, size }) => (
+            <Ionicons color={color as string} name={focused ? 'wallet' : 'wallet-outline'} size={size} />
+          ),
+          title: 'Spray',
+        }}
+      />
+      <Tabs.Screen
+        name="activity"
+        options={{
+          tabBarIcon: ({ color, focused, size }) => (
+            <Ionicons color={color as string} name={focused ? 'time' : 'time-outline'} size={size} />
+          ),
+          title: 'Activity',
+        }}
+      />
+      <Tabs.Screen
+        name="profile"
+        options={{
+          tabBarIcon: ({ color, focused, size }) => (
+            <Ionicons color={color as string} name={focused ? 'person' : 'person-outline'} size={size} />
+          ),
+          title: 'Profile',
+        }}
+      />
+      <Tabs.Screen
+        name="tools"
+        options={{
+          href: null,
+          tabBarIcon: ({ color, focused, size }) => (
+            <Ionicons color={color as string} name={focused ? 'construct' : 'construct-outline'} size={size} />
+          ),
+          title: 'Tools',
+        }}
+      />
+      <Tabs.Screen
+        name="settings"
+        options={{
+          href: null,
+          tabBarIcon: ({ color, focused, size }) => (
+            <Ionicons color={color as string} name={focused ? 'settings' : 'settings-outline'} size={size} />
+          ),
+          title: 'Settings',
+        }}
+      />
+    </Tabs>
+  )
+}
+
+===== src/app/profile.tsx =====
+
+import { WalletFeatureProfile } from '@/features/wallet/wallet-feature-profile'
+
+export default function Profile() {
+  return <WalletFeatureProfile />
+}
+
+===== src/features/wallet/wallet-feature-profile.tsx =====
+
+import { createSolanaDevnet, useMobileWallet } from '@wallet-ui/react-native-kit'
+import Ionicons from '@expo/vector-icons/Ionicons'
+import { useMemo, useState } from 'react'
+import { Modal, Pressable, ScrollView, Text, View } from 'react-native'
+
+import { useAppCluster } from '@/features/cluster/data-access/cluster-provider'
+import { useCurrency } from '@/features/currency/data-access/currency-context'
+import { formatMoney } from '@/features/currency/data-access/format-money'
+import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
+import { Card, Input, ScreenHeader, SprayColors } from '@/features/shell/ui/shell-ui-components'
+import { WalletFeatureAccount, WalletFeatureDisconnectButton } from '@/features/wallet/wallet-feature-account'
+import { WalletFeatureBalance } from '@/features/wallet/wallet-feature-balance'
+import { WalletUiConnectButton } from '@/features/wallet/ui/wallet-ui-connect-button'
+
+const DEVNET_RPC_URL = 'https://api.devnet.solana.com'
+
+export function WalletFeatureProfile() {
+  const wallet = useMobileWallet()
+  const { clusters } = useAppCluster()
+  const { currencyCode, setCurrencyCode, currencies, loadCurrencies, isLoadingCurrencies } = useCurrency()
+  const [isCurrencySheetOpen, setIsCurrencySheetOpen] = useState(false)
+  const [currencySearch, setCurrencySearch] = useState('')
+  const [currencyError, setCurrencyError] = useState<string | null>(null)
+  const selectedCurrency = currencies.find((currency) => currency.code.toUpperCase() === currencyCode) ?? {
+    code: currencyCode.toLowerCase(),
+    name: currencyCode,
+    symbol: formatMoney(0, currencyCode).replace(/[\d.,\s]/g, ''),
+  }
+  const filteredCurrencies = currencies.filter((currency) =>
+    `${currency.code} ${currency.name}`.toLowerCase().includes(currencySearch.trim().toLowerCase()),
+  )
+  const devnetConfig = clusters.find((cluster) => cluster.id === 'solana:devnet')
+  const devnet = useMemo(
+    () =>
+      createSolanaDevnet({
+        label: devnetConfig?.label ?? 'Devnet',
+        url: devnetConfig?.url || DEVNET_RPC_URL,
+      }),
+    [devnetConfig?.label, devnetConfig?.url],
+  )
+
+  return (
+    <ShellUiPage header={<ScreenHeader title="Profile" subtitle="Your Spray wallet" />} scrollMode="content">
+      {wallet.account ? (
+        <>
+          <WalletFeatureAccount account={wallet.account} disconnect={wallet.disconnect} profileLayout />
+          <WalletFeatureBalance account={wallet.account} cluster={devnet} />
+          <Card style={{ gap: 0, padding: 0 }}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                setCurrencyError(null)
+                setCurrencySearch('')
+                setIsCurrencySheetOpen(true)
+                void loadCurrencies()
+              }}
+              style={{
+                alignItems: 'center',
+                flexDirection: 'row',
+                gap: 12,
+                minHeight: 64,
+                paddingHorizontal: 16,
+              }}
+            >
+              <View style={{ flex: 1, gap: 3 }}>
+                <Text style={{ color: SprayColors.text, fontSize: 15, fontWeight: '800' }}>Currency</Text>
+                <Text style={{ color: SprayColors.muted, fontSize: 13 }}>
+                  {currencyCode} Â· {selectedCurrency.symbol}
+                </Text>
+              </View>
+              <Ionicons color={SprayColors.muted} name="chevron-forward" size={20} />
+            </Pressable>
+          </Card>
+          <WalletFeatureDisconnectButton disconnect={wallet.disconnect} />
+        </>
+      ) : (
+        <View style={{ backgroundColor: SprayColors.white, borderRadius: 20, gap: 12, padding: 18 }}>
+          <Text style={{ color: SprayColors.text, fontSize: 20, fontWeight: '800' }}>Connect a wallet</Text>
+          <Text style={{ color: SprayColors.muted }}>
+            Connect your wallet to view your address and Devnet SOL balance.
+          </Text>
+          <WalletUiConnectButton connect={wallet.connect} size="lg">
+            Connect Wallet
+          </WalletUiConnectButton>
+        </View>
+      )}
+      <Modal
+        animationType="slide"
+        onRequestClose={() => setIsCurrencySheetOpen(false)}
+        presentationStyle="pageSheet"
+        visible={isCurrencySheetOpen}
+      >
+        <View style={{ backgroundColor: SprayColors.background, flex: 1, paddingTop: 16 }}>
+          <View style={{ alignItems: 'center', flexDirection: 'row', paddingHorizontal: 20, paddingBottom: 14 }}>
+            <Text style={{ color: SprayColors.text, flex: 1, fontSize: 20, fontWeight: '900' }}>Choose currency</Text>
+            <Pressable accessibilityRole="button" onPress={() => setIsCurrencySheetOpen(false)} hitSlop={10}>
+              <Ionicons color={SprayColors.muted} name="close" size={25} />
+            </Pressable>
+          </View>
+          <View style={{ paddingHorizontal: 20, paddingBottom: 12 }}>
+            <Input
+              accessibilityLabel="Search currencies"
+              onChangeText={setCurrencySearch}
+              placeholder="Search by name or code"
+              value={currencySearch}
+            />
+          </View>
+          {currencyError ? (
+            <Text style={{ color: '#A12A2A', paddingHorizontal: 20, paddingBottom: 8 }}>{currencyError}</Text>
+          ) : null}
+          <ScrollView contentContainerStyle={{ gap: 8, paddingBottom: 28, paddingHorizontal: 20 }}>
+            {isLoadingCurrencies && currencies.length === 0 ? (
+              <Text style={{ color: SprayColors.muted, paddingVertical: 16 }}>Loading currenciesâ€¦</Text>
+            ) : filteredCurrencies.length ? (
+              filteredCurrencies.map((currency) => {
+                const selected = currency.code.toUpperCase() === currencyCode
+                return (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    key={currency.code}
+                    onPress={() => {
+                      void setCurrencyCode(currency.code)
+                        .then(() => setIsCurrencySheetOpen(false))
+                        .catch((error: unknown) =>
+                          setCurrencyError(error instanceof Error ? error.message : 'Could not save your currency.'),
+                        )
+                    }}
+                    style={{
+                      alignItems: 'center',
+                      backgroundColor: selected ? '#FFF8E5' : SprayColors.white,
+                      borderColor: selected ? '#F0D88F' : '#E5ECE7',
+                      borderRadius: 14,
+                      borderWidth: 1,
+                      flexDirection: 'row',
+                      gap: 12,
+                      minHeight: 60,
+                      paddingHorizontal: 14,
+                    }}
+                  >
+                    <Text style={{ color: SprayColors.green, fontSize: 18, fontWeight: '900', width: 52 }}>
+                      {currency.symbol}
+                    </Text>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={{ color: SprayColors.text, fontSize: 14, fontWeight: '800' }}>
+                        {currency.code.toUpperCase()}
+                      </Text>
+                      <Text style={{ color: SprayColors.muted, fontSize: 12 }}>{currency.name}</Text>
+                    </View>
+                    {selected ? <Ionicons color={SprayColors.green} name="checkmark-circle" size={21} /> : null}
+                  </Pressable>
+                )
+              })
+            ) : (
+              <Text style={{ color: SprayColors.muted, paddingVertical: 16 }}>No matching currencies.</Text>
+            )}
+          </ScrollView>
+        </View>
+      </Modal>
+    </ShellUiPage>
+  )
+}
