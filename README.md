@@ -6,7 +6,7 @@ At a Nigerian owambe, guests spray cash on the celebrant while the music plays. 
 
 It works in any currency. A guest picks their own currency (naira, US dollars and more), sees a live CoinGecko quote, and the backend confirms the payment on-chain before it counts.
 
-- Demo video: ADD_LINK_HERE
+- Demo video: https://drive.google.com/drive/folders/1YXMKNCWDmfaGcsJZhOnSW-zBezYzO0JA?usp=sharing
 - Download the Android APK: https://github.com/fiatless001/spray/releases/download/v1.0.0/app-release.apk
 - Live backend: https://spray-kxxs.onrender.com
 
