@@ -1,3 +1,4 @@
+import html
 import os
 import secrets
 import sqlite3
@@ -8,9 +9,12 @@ from decimal import Decimal, InvalidOperation, ROUND_CEILING
 from typing import Any, AsyncIterator, Iterator
 
 import httpx
+import qrcode
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
+from qrcode.image.svg import SvgPathImage
 
 PARTY_CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 PARTY_CODE_LENGTH = 6
@@ -218,6 +222,278 @@ def party_response(row: sqlite3.Row) -> dict[str, str | None]:
         "party_name": row["party_name"],
         "ended_at": row["ended_at"],
     }
+
+
+def tv_status_page(title: str, message: str, status_code: int) -> HTMLResponse:
+    return HTMLResponse(
+        f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{html.escape(title)} · Spray</title>
+  <style>
+    :root {{ color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }}
+    * {{ box-sizing: border-box; }}
+    body {{ align-items: center; background: #071910; color: #f5f3e8; display: flex; justify-content: center; margin: 0; min-height: 100vh; padding: 32px; text-align: center; }}
+    main {{ max-width: 720px; }}
+    h1 {{ color: #e7c56e; font-size: clamp(42px, 7vw, 76px); margin: 0 0 14px; }}
+    p {{ color: #b6c8bc; font-size: clamp(20px, 3vw, 30px); margin: 0; }}
+  </style>
+</head>
+<body><main><h1>{html.escape(title)}</h1><p>{html.escape(message)}</p></main></body>
+</html>""",
+        status_code=status_code,
+    )
+
+
+@app.get("/tv/{code}", response_class=HTMLResponse)
+async def get_party_tv(code: str) -> HTMLResponse:
+    normalized_code = code.strip().upper()
+    if len(normalized_code) != PARTY_CODE_LENGTH or any(
+        character not in PARTY_CODE_ALPHABET for character in normalized_code
+    ):
+        return tv_status_page("Party not found", "Check the party code and try again.", 404)
+
+    with database_connection() as connection:
+        party = connection.execute(
+            "SELECT code, host_name, party_name, ended_at FROM parties WHERE code = ?",
+            (normalized_code,),
+        ).fetchone()
+
+    if party is None:
+        return tv_status_page("Party not found", "Check the party code and try again.", 404)
+    if party["ended_at"] is not None:
+        return tv_status_page("Party ended", "This celebration has come to a close.", 410)
+
+    qr = qrcode.QRCode(version=None, error_correction=qrcode.constants.ERROR_CORRECT_M, border=2)
+    qr.add_data(f"https://spray-kxxs.onrender.com/join/{normalized_code}")
+    qr_svg = qr.make_image(image_factory=SvgPathImage).to_string(encoding="unicode")
+    party_name = html.escape(party["party_name"] or "Spray party")
+    host_name = html.escape(party["host_name"] or "Your host")
+
+    return HTMLResponse(
+        f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#071910">
+  <title>{party_name} · Spray</title>
+  <style>
+    :root {{
+      color-scheme: dark;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+      --bg: #071910;
+      --panel: #10251a;
+      --panel-raised: #142d20;
+      --line: #284432;
+      --gold: #e7c56e;
+      --gold-soft: #f2dfaa;
+      --text: #f5f3e8;
+      --muted: #a7baad;
+    }}
+    * {{ box-sizing: border-box; }}
+    body {{ background: radial-gradient(ellipse at 50% -20%, #193b29 0, var(--bg) 62%); color: var(--text); margin: 0; min-height: 100vh; }}
+    .page {{ display: flex; flex-direction: column; gap: 24px; margin: 0 auto; max-width: 1800px; min-height: 100vh; padding: 34px 48px; }}
+    header {{ align-items: center; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; padding-bottom: 22px; }}
+    .eyebrow {{ color: var(--gold); font-size: 15px; font-weight: 750; letter-spacing: .18em; text-transform: uppercase; }}
+    h1 {{ font-size: clamp(30px, 3vw, 48px); letter-spacing: -.025em; line-height: 1.08; margin: 8px 0 5px; }}
+    .host {{ color: var(--muted); font-size: clamp(18px, 1.5vw, 23px); }}
+    .live {{ align-items: center; background: #143522; border: 1px solid #2c6340; border-radius: 999px; color: #d3ead8; display: inline-flex; font-size: 15px; font-weight: 700; gap: 9px; padding: 11px 16px; }}
+    .live-dot {{ background: #67d492; border-radius: 50%; box-shadow: 0 0 14px #67d49299; height: 9px; width: 9px; }}
+    .content {{ display: grid; flex: 1; gap: 24px; grid-template-columns: minmax(0, 1.07fr) minmax(0, .93fr); min-height: 0; }}
+    .panel {{ background: linear-gradient(145deg, #13291d, var(--panel)); border: 1px solid var(--line); border-radius: 22px; min-width: 0; padding: 26px 30px; }}
+    .panel-heading {{ align-items: baseline; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; margin-bottom: 14px; padding-bottom: 15px; }}
+    h2 {{ font-size: clamp(18px, 1.6vw, 25px); letter-spacing: .02em; margin: 0; }}
+    .total-label {{ color: var(--muted); font-size: 14px; font-weight: 700; letter-spacing: .13em; text-transform: uppercase; }}
+    .total {{ color: var(--gold); font-size: clamp(40px, 5vw, 78px); font-weight: 850; letter-spacing: -.045em; line-height: 1; margin: 10px 0 23px; text-shadow: 0 0 36px #e7c56e26; }}
+    .leader-row {{ align-items: center; border-bottom: 1px solid #29433399; display: grid; gap: 14px; grid-template-columns: 48px minmax(0, 1fr) auto; min-height: 61px; padding: 7px 4px; }}
+    .leader-row:last-child {{ border-bottom: 0; }}
+    .rank {{ align-items: center; background: #1a3826; border-radius: 50%; color: #c9d8cd; display: flex; font-size: 16px; font-weight: 800; height: 39px; justify-content: center; width: 39px; }}
+    .rank.first {{ background: linear-gradient(145deg, #f3dfa1, #d0a840); box-shadow: 0 2px 15px #e7c56e30; color: #30260e; }}
+    .guest {{ font-size: clamp(16px, 1.35vw, 21px); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+    .count {{ color: var(--muted); font-size: 13px; margin-top: 3px; }}
+    .amount {{ color: var(--gold-soft); font-size: clamp(16px, 1.3vw, 20px); font-variant-numeric: tabular-nums; font-weight: 750; white-space: nowrap; }}
+    .feed {{ display: flex; flex-direction: column; max-height: min(64vh, 690px); overflow-y: auto; padding-right: 4px; scrollbar-color: var(--line) transparent; }}
+    .feed-row {{ align-items: center; border-bottom: 1px solid #29433399; display: grid; gap: 13px; grid-template-columns: 42px minmax(0, 1fr) auto; min-height: 77px; padding: 9px 2px; }}
+    .feed-row:last-child {{ border-bottom: 0; }}
+    .initial {{ align-items: center; background: #1a3826; border: 1px solid #31523b; border-radius: 13px; color: var(--gold); display: flex; font-size: 18px; font-weight: 800; height: 42px; justify-content: center; width: 42px; }}
+    .feed-name {{ font-size: clamp(16px, 1.3vw, 20px); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+    .time {{ color: var(--muted); font-size: 13px; margin-top: 4px; }}
+    .feed-right {{ align-items: flex-end; display: flex; flex-direction: column; gap: 6px; }}
+    .verify {{ color: var(--gold); font-size: 13px; font-weight: 700; text-decoration-color: #e7c56e70; text-underline-offset: 3px; }}
+    .empty {{ color: var(--muted); font-size: 17px; padding: 25px 5px; }}
+    .fade-in {{ animation: row-appear .6s ease-out both; }}
+    @keyframes row-appear {{ from {{ opacity: 0; transform: translateY(9px); }} to {{ opacity: 1; transform: translateY(0); }} }}
+    footer {{ align-items: center; background: #0e2118; border: 1px solid var(--line); border-radius: 18px; display: flex; gap: 17px; justify-content: space-between; padding: 12px 19px; }}
+    .join-info {{ align-items: center; display: flex; gap: 15px; }}
+    .qr {{ background: #fff; border-radius: 10px; height: 84px; padding: 5px; width: 84px; }}
+    .qr svg {{ display: block; height: 100%; width: 100%; }}
+    .join-label {{ color: var(--muted); font-size: 13px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }}
+    .code {{ color: var(--gold); font-size: clamp(24px, 2.4vw, 36px); font-weight: 850; letter-spacing: .2em; margin-top: 3px; }}
+    .join-copy {{ color: var(--muted); font-size: 14px; }}
+    .brand {{ color: #8ca494; font-size: 14px; font-weight: 700; letter-spacing: .12em; }}
+    .offline {{ color: #e9b5a8; font-size: 14px; }}
+    @media (max-width: 850px) {{
+      .page {{ gap: 16px; padding: 22px 18px; }}
+      .content {{ grid-template-columns: 1fr; }}
+      header {{ padding-bottom: 16px; }}
+      .panel {{ padding: 19px; }}
+      .live {{ font-size: 12px; padding: 9px 11px; }}
+      footer {{ padding: 10px 12px; }}
+    }}
+    @media (max-width: 500px) {{
+      .page {{ padding: 17px 12px; }}
+      .live {{ display: none; }}
+      .panel {{ border-radius: 16px; padding: 16px; }}
+      .leader-row {{ grid-template-columns: 39px minmax(0, 1fr) auto; gap: 9px; }}
+      .rank {{ height: 34px; width: 34px; }}
+      .feed-row {{ grid-template-columns: 36px minmax(0, 1fr) auto; gap: 8px; }}
+      .feed {{ max-height: none; }}
+      .initial {{ height: 36px; width: 36px; }}
+      .join-copy {{ display: none; }}
+      .brand {{ font-size: 11px; }}
+    }}
+    @media (prefers-reduced-motion: reduce) {{ *, *::before, *::after {{ animation-duration: .01ms !important; scroll-behavior: auto !important; }} }}
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header>
+      <div>
+        <div class="eyebrow">Spray · Live celebration</div>
+        <h1>{party_name}</h1>
+        <div class="host">Hosted by {host_name}</div>
+      </div>
+      <div class="live"><span class="live-dot"></span>LIVE · UPDATES EVERY 5 SECONDS</div>
+    </header>
+    <div class="content">
+      <section class="panel" aria-labelledby="leaderboard-title">
+        <div class="panel-heading"><h2 id="leaderboard-title">Leaderboard</h2><span class="total-label">Total sprayed</span></div>
+        <div id="total" class="total">₦0</div>
+        <div id="leaderboard"><div class="empty">Loading leaderboard…</div></div>
+      </section>
+      <section class="panel" aria-labelledby="feed-title">
+        <div class="panel-heading"><h2 id="feed-title">Recent sprays</h2><span id="status" class="total-label">Live feed</span></div>
+        <div id="feed" class="feed"><div class="empty">Waiting for the first spray…</div></div>
+      </section>
+    </div>
+    <footer>
+      <div class="join-info">
+        <div class="qr" role="img" aria-label="Scan to join this party">{qr_svg}</div>
+        <div><div class="join-label">Join the party</div><div class="code">{normalized_code}</div><div class="join-copy">Scan the QR code or enter this party code</div></div>
+      </div>
+      <div class="brand">SPRAY</div>
+    </footer>
+  </main>
+  <script>
+    const code = "{normalized_code}";
+    const formatNaira = value => `₦${{Number(value || 0).toLocaleString('en-NG', {{ maximumFractionDigits: 0 }})}}`;
+    const dateTime = value => {{
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('en-NG', {{ dateStyle: 'medium', timeStyle: 'short' }});
+    }};
+    const leaderboardNode = document.getElementById('leaderboard');
+    const feedNode = document.getElementById('feed');
+    const knownSprays = new Set();
+    let hasLoadedSprays = false;
+    async function update() {{
+      const base = `/api/parties/${{encodeURIComponent(code)}}`;
+      const [boardResponse, spraysResponse] = await Promise.all([
+        fetch(`${{base}}/leaderboard`, {{ cache: 'no-store' }}),
+        fetch(`${{base}}/sprays`, {{ cache: 'no-store' }})
+      ]);
+      if (!boardResponse.ok || !spraysResponse.ok) throw new Error('Party data is unavailable.');
+      const board = await boardResponse.json();
+      const sprays = await spraysResponse.json();
+      document.getElementById('total').textContent = formatNaira(board.total_sprayed_naira);
+
+      const previousLeaders = new Set(Array.from(leaderboardNode.querySelectorAll('.guest')).map(node => node.textContent));
+      leaderboardNode.replaceChildren();
+      if (!board.leaderboard.length) {{
+        const empty = document.createElement('div');
+        empty.className = 'empty';
+        empty.textContent = 'No sprays yet. The leaderboard will appear here.';
+        leaderboardNode.append(empty);
+      }}
+      for (const entry of board.leaderboard) {{
+        const row = document.createElement('div');
+        row.className = `leader-row${{!previousLeaders.has(entry.display_name) ? ' fade-in' : ''}}`;
+        const rank = document.createElement('div');
+        rank.className = `rank${{entry.rank === 1 ? ' first' : ''}}`;
+        rank.textContent = entry.rank === 1 ? '#1' : String(entry.rank);
+        const guestBlock = document.createElement('div');
+        const name = document.createElement('div');
+        name.className = 'guest';
+        name.textContent = entry.display_name;
+        const count = document.createElement('div');
+        count.className = 'count';
+        count.textContent = `${{entry.spray_count}} ${{entry.spray_count === 1 ? 'spray' : 'sprays'}}`;
+        guestBlock.append(name, count);
+        const amount = document.createElement('div');
+        amount.className = 'amount';
+        amount.textContent = formatNaira(entry.total_naira);
+        row.append(rank, guestBlock, amount);
+        leaderboardNode.append(row);
+      }}
+
+      feedNode.replaceChildren();
+      if (!sprays.length) {{
+        const empty = document.createElement('div');
+        empty.className = 'empty';
+        empty.textContent = 'Waiting for the first spray…';
+        feedNode.append(empty);
+      }}
+      for (const spray of sprays) {{
+        const row = document.createElement('div');
+        row.className = `feed-row${{hasLoadedSprays && !knownSprays.has(spray.signature) ? ' fade-in' : ''}}`;
+        const initial = document.createElement('div');
+        initial.className = 'initial';
+        initial.textContent = (spray.display_name || '?').slice(0, 1).toUpperCase();
+        const details = document.createElement('div');
+        const name = document.createElement('div');
+        name.className = 'feed-name';
+        name.textContent = spray.display_name || 'Guest';
+        const time = document.createElement('div');
+        time.className = 'time';
+        time.textContent = dateTime(spray.confirmed_at);
+        details.append(name, time);
+        const right = document.createElement('div');
+        right.className = 'feed-right';
+        const amount = document.createElement('div');
+        amount.className = 'amount';
+        amount.textContent = formatNaira(spray.amount_ngn);
+        const verify = document.createElement('a');
+        verify.className = 'verify';
+        verify.href = spray.explorer_url;
+        verify.target = '_blank';
+        verify.rel = 'noopener noreferrer';
+        verify.textContent = 'Verify ↗';
+        right.append(amount, verify);
+        row.append(initial, details, right);
+        feedNode.append(row);
+      }}
+      for (const spray of sprays) knownSprays.add(spray.signature);
+      hasLoadedSprays = true;
+      document.getElementById('status').textContent = 'Live feed';
+    }}
+    async function poll() {{
+      try {{
+        await update();
+      }} catch (error) {{
+        document.getElementById('status').textContent = 'Reconnecting…';
+      }} finally {{
+        window.setTimeout(poll, 5000);
+      }}
+    }}
+    void poll();
+  </script>
+</body>
+</html>"""
+    )
 
 
 @app.get("/health")
@@ -833,6 +1109,39 @@ async def get_latest_confirmed_payment(
         "signature": payment["signature"],
         "confirmed_at": payment["confirmed_at"],
     }
+
+
+@app.get("/api/parties/{code}/sprays")
+async def get_party_sprays(code: str) -> list[dict[str, Any]]:
+    normalized_code = normalize_party_code(code)
+    with database_connection() as connection:
+        party = connection.execute("SELECT 1 FROM parties WHERE code = ?", (normalized_code,)).fetchone()
+        if party is None:
+            raise HTTPException(status_code=404, detail="Party not found")
+        rows = connection.execute(
+            """
+            SELECT q.display_name, q.payer_wallet, q.amount_ngn, p.signature, p.confirmed_at
+            FROM payments p
+            JOIN payment_quotes q ON q.quote_id = p.quote_id
+            WHERE p.status = 'confirmed'
+                AND p.confirmed_at IS NOT NULL
+                AND q.party_code = ?
+            ORDER BY p.confirmed_at DESC, p.rowid DESC
+            LIMIT 20
+            """,
+            (normalized_code,),
+        ).fetchall()
+
+    return [
+        {
+            "signature": row["signature"],
+            "display_name": row["display_name"] or f"{row['payer_wallet'][:6]}...{row['payer_wallet'][-6:]}",
+            "amount_ngn": row["amount_ngn"],
+            "confirmed_at": row["confirmed_at"],
+            "explorer_url": f"https://explorer.solana.com/tx/{row['signature']}?cluster=devnet",
+        }
+        for row in rows
+    ]
 
 
 RATE_CACHE: dict[str, Any] = {"rate": None, "fetched_at": 0.0}

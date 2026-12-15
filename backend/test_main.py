@@ -239,6 +239,116 @@ class PartyApiTests(unittest.TestCase):
         self.assertEqual(unknown_party.status_code, 404)
         self.assertEqual(invalid_wallet.status_code, 422)
 
+    def test_party_sprays_returns_latest_twenty_confirmed_sprays(self) -> None:
+        host_wallet = encode_base58(bytes(range(1, 33)))
+        payer_wallet = encode_base58(bytes(range(33, 65)))
+        with TestClient(app) as client:
+            party = client.post(
+                "/api/parties",
+                json={"celebrant_wallet": host_wallet},
+            ).json()
+            with main.database_connection() as connection:
+                for index in range(22):
+                    quote_id = f"spray-quote-{index}"
+                    signature = f"spray-signature-{index}"
+                    connection.execute(
+                        """
+                        INSERT INTO payment_quotes (
+                            quote_id, party_code, display_name, payer_wallet, celebrant_wallet,
+                            amount_ngn, rate_ngn_per_sol, amount_lamports, created_at, expires_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            quote_id,
+                            party["code"],
+                            f"Guest {index}",
+                            payer_wallet,
+                            host_wallet,
+                            500 + index,
+                            "2000000",
+                            1,
+                            "2024-01-01T00:00:00Z",
+                            "2024-01-01T00:05:00Z",
+                        ),
+                    )
+                    connection.execute(
+                        "INSERT INTO payments (signature, quote_id, status, confirmed_at) VALUES (?, ?, ?, ?)",
+                        (signature, quote_id, "confirmed", f"2024-01-01T00:{index:02d}:00Z"),
+                    )
+
+                connection.execute(
+                    """
+                    INSERT INTO payment_quotes (
+                        quote_id, party_code, display_name, payer_wallet, celebrant_wallet,
+                        amount_ngn, rate_ngn_per_sol, amount_lamports, created_at, expires_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        "pending-spray",
+                        party["code"],
+                        "Pending Guest",
+                        payer_wallet,
+                        host_wallet,
+                        100_000,
+                        "2000000",
+                        1,
+                        "2024-01-01T00:00:00Z",
+                        "2024-01-01T00:05:00Z",
+                    ),
+                )
+                connection.execute(
+                    "INSERT INTO payments (signature, quote_id, status) VALUES (?, ?, ?)",
+                    ("pending-signature", "pending-spray", "pending"),
+                )
+
+            response = client.get(f"/api/parties/{party['code']}/sprays")
+
+        self.assertEqual(response.status_code, 200)
+        sprays = response.json()
+        self.assertEqual(len(sprays), 20)
+        self.assertEqual(sprays[0]["display_name"], "Guest 21")
+        self.assertEqual(sprays[-1]["display_name"], "Guest 2")
+        self.assertEqual(sprays[0]["amount_ngn"], 521)
+        self.assertEqual(sprays[0]["confirmed_at"], "2024-01-01T00:21:00Z")
+        self.assertEqual(
+            sprays[0]["explorer_url"],
+            "https://explorer.solana.com/tx/spray-signature-21?cluster=devnet",
+        )
+        self.assertNotIn("Pending Guest", [spray["display_name"] for spray in sprays])
+
+    def test_tv_page_renders_party_and_reports_missing_or_ended_parties(self) -> None:
+        host_wallet = "11111111111111111111111111111111"
+        with TestClient(app) as client:
+            party = client.post(
+                "/api/parties",
+                json={
+                    "celebrant_wallet": host_wallet,
+                    "host_name": "Ada",
+                    "party_name": "Birthday bash",
+                },
+            ).json()
+            page = client.get(f"/tv/{party['code'].lower()}")
+            missing = client.get("/tv/not-a-code")
+            ended = client.post(
+                f"/api/parties/{party['code']}/end",
+                json={"celebrant_wallet": host_wallet},
+            )
+            ended_page = client.get(f"/tv/{party['code']}")
+
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("text/html", page.headers["content-type"])
+        self.assertIn("Birthday bash", page.text)
+        self.assertIn("Hosted by Ada", page.text)
+        self.assertIn("<svg", page.text)
+        self.assertIn("/leaderboard", page.text)
+        self.assertIn("/sprays", page.text)
+        self.assertIn("window.setTimeout(poll, 5000)", page.text)
+        self.assertEqual(missing.status_code, 404)
+        self.assertIn("Party not found", missing.text)
+        self.assertEqual(ended.status_code, 200)
+        self.assertEqual(ended_page.status_code, 410)
+        self.assertIn("Party ended", ended_page.text)
+
     def test_startup_migrates_existing_party_table(self) -> None:
         wallet = "11111111111111111111111111111111"
         connection = sqlite3.connect(self.database_path)

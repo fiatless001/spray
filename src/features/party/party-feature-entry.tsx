@@ -456,6 +456,30 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     }
   }
 
+  async function handleShareTv(code: string) {
+    const url = `https://spray-kxxs.onrender.com/tv/${code}`
+    try {
+      await Share.share({ message: url, title: 'Show party on TV', url })
+    } catch (error) {
+      setFeedback({
+        message: error instanceof Error ? error.message : 'Could not share the TV link.',
+        kind: 'error',
+      })
+    }
+  }
+
+  async function handleCopyTvLink(code: string) {
+    try {
+      await Clipboard.setStringAsync(`https://spray-kxxs.onrender.com/tv/${code}`)
+      setFeedback({ message: 'TV link copied.', kind: 'success' })
+    } catch (error) {
+      setFeedback({
+        message: error instanceof Error ? error.message : 'Could not copy the TV link.',
+        kind: 'error',
+      })
+    }
+  }
+
   async function handleOpenQrScanner() {
     setFeedback(null)
     try {
@@ -1043,6 +1067,14 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                     {party.code}
                   </Text>
                   <Btn label="Share code" onPress={() => void handleShareCode(party.code)} quiet />
+                  <View style={{ flexDirection: 'row', gap: 8, width: '100%' }}>
+                    <View style={{ flex: 1 }}>
+                      <Btn label="Show on TV" onPress={() => void handleShareTv(party.code)} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Btn label="Copy TV link" onPress={() => void handleCopyTvLink(party.code)} quiet />
+                    </View>
+                  </View>
                   <Text style={{ color: C.mute, fontSize: 13 }}>
                     Gifts go to {shortAddress(party.celebrant_wallet)}
                   </Text>
