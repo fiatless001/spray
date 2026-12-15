@@ -86,7 +86,7 @@ function ActivityItem({ item, compact = false }: { item: WalletActivity; compact
             {activityTitle(item.type)}
           </Text>
           <Text numberOfLines={1} style={{ color: SprayColors.muted, fontSize: 12 }}>
-            {partyName ? `${partyName} · ${timestamp}` : timestamp}
+            {partyName ? `${partyName} - ${timestamp}` : timestamp}
           </Text>
         </View>
         <View style={{ alignItems: 'flex-end', gap: 2 }}>
@@ -248,7 +248,30 @@ export function PartyUiActivitySkeletonList({ count = 3, compact = false }: { co
   )
 }
 
-export function PartyUiEmptyActivity() {
+export function PartyUiEmptyActivity({ large = false }: { large?: boolean }) {
+  if (large) {
+    return (
+      <View style={{ alignItems: 'center', gap: 10, paddingVertical: 36 }}>
+        <View
+          style={{
+            alignItems: 'center',
+            backgroundColor: '#E8F1EB',
+            borderRadius: 36,
+            height: 72,
+            justifyContent: 'center',
+            width: 72,
+          }}
+        >
+          <Ionicons color={SprayColors.green} name="sparkles-outline" size={32} />
+        </View>
+        <Text style={{ color: SprayColors.text, fontSize: 17, fontWeight: '800' }}>No sprays yet</Text>
+        <Text style={{ color: SprayColors.muted, fontSize: 13, textAlign: 'center' }}>
+          Host or join a party to get started
+        </Text>
+      </View>
+    )
+  }
+
   return (
     <View style={{ alignItems: 'center', gap: 6, paddingVertical: 10 }}>
       <Ionicons color={SprayColors.green} name="sparkles-outline" size={20} />
