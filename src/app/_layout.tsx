@@ -4,6 +4,7 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import { Tabs } from 'expo-router/js-tabs'
 import { AppProviders } from '@/features/core/data-access/app-providers'
 import { useTheme } from '@/features/shell/data-access/use-theme'
+import { SprayColors } from '@/features/shell/ui/shell-ui-components'
 
 export default function Layout() {
   return (
@@ -21,12 +22,21 @@ function AppTabs() {
       screenOptions={{
         headerShown: false,
         sceneStyle: { backgroundColor },
-        tabBarActiveTintColor: tintColor,
+        tabBarActiveBackgroundColor: isDark ? '#1B3A2A' : '#E8F1EB',
+        tabBarActiveTintColor: isDark ? tintColor : SprayColors.green,
         tabBarHideOnKeyboard: true,
         tabBarInactiveTintColor: mutedColor,
+        tabBarItemStyle: {
+          borderRadius: 20,
+          marginHorizontal: 8,
+          marginVertical: 6,
+        },
+        tabBarLabelStyle: { fontSize: 12, fontWeight: '700' },
         tabBarStyle: {
           backgroundColor,
           borderTopColor: isDark ? '#1F2937' : '#E5E7EB',
+          height: 68,
+          paddingBottom: 6,
         },
       }}
     >

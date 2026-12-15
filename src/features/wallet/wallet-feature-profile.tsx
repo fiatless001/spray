@@ -65,7 +65,7 @@ export function WalletFeatureProfile() {
               <View style={{ flex: 1, gap: 3 }}>
                 <Text style={{ color: SprayColors.text, fontSize: 15, fontWeight: '800' }}>Currency</Text>
                 <Text style={{ color: SprayColors.muted, fontSize: 13 }}>
-                  {currencyCode} · {selectedCurrency.symbol}
+                  {currencyCode} - {selectedCurrency.symbol}
                 </Text>
               </View>
               <Ionicons color={SprayColors.muted} name="chevron-forward" size={20} />
@@ -87,74 +87,115 @@ export function WalletFeatureProfile() {
       <Modal
         animationType="slide"
         onRequestClose={() => setIsCurrencySheetOpen(false)}
-        presentationStyle="pageSheet"
+        statusBarTranslucent
+        transparent
         visible={isCurrencySheetOpen}
       >
-        <View style={{ backgroundColor: SprayColors.background, flex: 1, paddingTop: 16 }}>
-          <View style={{ alignItems: 'center', flexDirection: 'row', paddingHorizontal: 20, paddingBottom: 14 }}>
-            <Text style={{ color: SprayColors.text, flex: 1, fontSize: 20, fontWeight: '900' }}>Choose currency</Text>
-            <Pressable accessibilityRole="button" onPress={() => setIsCurrencySheetOpen(false)} hitSlop={10}>
-              <Ionicons color={SprayColors.muted} name="close" size={25} />
-            </Pressable>
-          </View>
-          <View style={{ paddingHorizontal: 20, paddingBottom: 12 }}>
-            <Input
-              accessibilityLabel="Search currencies"
-              onChangeText={setCurrencySearch}
-              placeholder="Search by name or code"
-              value={currencySearch}
+        <View style={{ flex: 1, justifyContent: 'flex-end' }}>
+          <Pressable
+            accessibilityLabel="Close"
+            onPress={() => setIsCurrencySheetOpen(false)}
+            style={{
+              backgroundColor: 'rgba(10,61,39,0.45)',
+              bottom: 0,
+              left: 0,
+              position: 'absolute',
+              right: 0,
+              top: 0,
+            }}
+          />
+          <View
+            style={{
+              backgroundColor: SprayColors.background,
+              borderTopLeftRadius: 28,
+              borderTopRightRadius: 28,
+              height: '75%',
+              paddingTop: 10,
+            }}
+          >
+            <View
+              style={{
+                alignSelf: 'center',
+                backgroundColor: '#CBD8CF',
+                borderRadius: 3,
+                height: 5,
+                marginBottom: 12,
+                width: 44,
+              }}
             />
-          </View>
-          {currencyError ? (
-            <Text style={{ color: '#A12A2A', paddingHorizontal: 20, paddingBottom: 8 }}>{currencyError}</Text>
-          ) : null}
-          <ScrollView contentContainerStyle={{ gap: 8, paddingBottom: 28, paddingHorizontal: 20 }}>
-            {isLoadingCurrencies && currencies.length === 0 ? (
-              <Text style={{ color: SprayColors.muted, paddingVertical: 16 }}>Loading currencies…</Text>
-            ) : filteredCurrencies.length ? (
-              filteredCurrencies.map((currency) => {
-                const selected = currency.code.toUpperCase() === currencyCode
-                return (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    key={currency.code}
-                    onPress={() => {
-                      void setCurrencyCode(currency.code)
-                        .then(() => setIsCurrencySheetOpen(false))
-                        .catch((error: unknown) =>
-                          setCurrencyError(error instanceof Error ? error.message : 'Could not save your currency.'),
-                        )
-                    }}
-                    style={{
-                      alignItems: 'center',
-                      backgroundColor: selected ? '#FFF8E5' : SprayColors.white,
-                      borderColor: selected ? '#F0D88F' : '#E5ECE7',
-                      borderRadius: 14,
-                      borderWidth: 1,
-                      flexDirection: 'row',
-                      gap: 12,
-                      minHeight: 60,
-                      paddingHorizontal: 14,
-                    }}
-                  >
-                    <Text style={{ color: SprayColors.green, fontSize: 18, fontWeight: '900', width: 52 }}>
-                      {currency.symbol}
-                    </Text>
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <Text style={{ color: SprayColors.text, fontSize: 14, fontWeight: '800' }}>
-                        {currency.code.toUpperCase()}
+            <View style={{ alignItems: 'center', flexDirection: 'row', paddingHorizontal: 20, paddingBottom: 14 }}>
+              <Text style={{ color: SprayColors.text, flex: 1, fontSize: 20, fontWeight: '900' }}>Choose currency</Text>
+              <Pressable
+                accessibilityLabel="Close"
+                accessibilityRole="button"
+                hitSlop={12}
+                onPress={() => setIsCurrencySheetOpen(false)}
+              >
+                <Ionicons color={SprayColors.muted} name="close" size={25} />
+              </Pressable>
+            </View>
+            <View style={{ paddingHorizontal: 20, paddingBottom: 12 }}>
+              <Input
+                accessibilityLabel="Search currencies"
+                onChangeText={setCurrencySearch}
+                placeholder="Search by name or code"
+                value={currencySearch}
+              />
+            </View>
+            {currencyError ? (
+              <Text style={{ color: '#A12A2A', paddingHorizontal: 20, paddingBottom: 8 }}>{currencyError}</Text>
+            ) : null}
+            <ScrollView
+              contentContainerStyle={{ gap: 8, paddingBottom: 28, paddingHorizontal: 20 }}
+              keyboardShouldPersistTaps="handled"
+            >
+              {isLoadingCurrencies && currencies.length === 0 ? (
+                <Text style={{ color: SprayColors.muted, paddingVertical: 16 }}>Loading currencies...</Text>
+              ) : filteredCurrencies.length ? (
+                filteredCurrencies.map((currency) => {
+                  const selected = currency.code.toUpperCase() === currencyCode
+                  return (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      key={currency.code}
+                      onPress={() => {
+                        void setCurrencyCode(currency.code)
+                          .then(() => setIsCurrencySheetOpen(false))
+                          .catch((error: unknown) =>
+                            setCurrencyError(error instanceof Error ? error.message : 'Could not save your currency.'),
+                          )
+                      }}
+                      style={{
+                        alignItems: 'center',
+                        backgroundColor: selected ? '#FFF8E5' : SprayColors.white,
+                        borderColor: selected ? '#F0D88F' : '#E5ECE7',
+                        borderRadius: 14,
+                        borderWidth: 1,
+                        flexDirection: 'row',
+                        gap: 12,
+                        minHeight: 60,
+                        paddingHorizontal: 14,
+                      }}
+                    >
+                      <Text style={{ color: SprayColors.green, fontSize: 18, fontWeight: '900', width: 52 }}>
+                        {currency.symbol}
                       </Text>
-                      <Text style={{ color: SprayColors.muted, fontSize: 12 }}>{currency.name}</Text>
-                    </View>
-                    {selected ? <Ionicons color={SprayColors.green} name="checkmark-circle" size={21} /> : null}
-                  </Pressable>
-                )
-              })
-            ) : (
-              <Text style={{ color: SprayColors.muted, paddingVertical: 16 }}>No matching currencies.</Text>
-            )}
-          </ScrollView>
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <Text style={{ color: SprayColors.text, fontSize: 14, fontWeight: '800' }}>
+                          {currency.code.toUpperCase()}
+                        </Text>
+                        <Text style={{ color: SprayColors.muted, fontSize: 12 }}>{currency.name}</Text>
+                      </View>
+                      {selected ? <Ionicons color={SprayColors.green} name="checkmark-circle" size={21} /> : null}
+                    </Pressable>
+                  )
+                })
+              ) : (
+                <Text style={{ color: SprayColors.muted, paddingVertical: 16 }}>No matching currencies.</Text>
+              )}
+            </ScrollView>
+          </View>
         </View>
       </Modal>
     </ShellUiPage>
