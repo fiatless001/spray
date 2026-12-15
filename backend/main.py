@@ -334,6 +334,11 @@ async def get_sol_ngn_rate() -> Decimal:
     return rate
 
 
+@app.get("/api/coins/sol-ngn-rate")
+async def sol_ngn_rate() -> dict[str, str]:
+    return {"rate_ngn_per_sol": str(await get_sol_ngn_rate())}
+
+
 async def solana_devnet_rpc(method: str, params: list[Any]) -> Any:
     try:
         async with httpx.AsyncClient(timeout=15) as client:

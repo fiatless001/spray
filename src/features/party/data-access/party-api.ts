@@ -67,6 +67,16 @@ export async function getLatestParty(celebrantWallet: string): Promise<Party | n
   return readResponse<Party>(response)
 }
 
+export async function getSolNgnRate(): Promise<number> {
+  const response = await fetch(`${API_URL}/api/coins/sol-ngn-rate`)
+  const payload = await readResponse<{ rate_ngn_per_sol?: unknown }>(response)
+  const rate = Number(payload.rate_ngn_per_sol)
+  if (!Number.isFinite(rate) || rate <= 0) {
+    throw new Error('The party service returned an invalid SOL/NGN rate.')
+  }
+  return rate
+}
+
 export async function joinParty(code: string, displayName: string): Promise<JoinedParty> {
   const response = await fetch(`${API_URL}/api/parties/${encodeURIComponent(code)}/guests`, {
     method: 'POST',

@@ -1,9 +1,11 @@
 import { createSolanaDevnet, useMobileWallet } from '@wallet-ui/react-native-kit'
 import Ionicons from '@expo/vector-icons/Ionicons'
+import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera'
 import * as Linking from 'expo-linking'
 import { useRouter } from 'expo-router'
-import { useEffect, useMemo, useState } from 'react'
-import { Image, Pressable, ScrollView, Text, View } from 'react-native'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Image, Modal, Pressable, ScrollView, Share, Text, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { useAppCluster } from '@/features/cluster/data-access/cluster-provider'
 import { PartyUiPartyScreen } from '@/features/party/ui/party-ui-party-screen'
@@ -18,6 +20,7 @@ import {
   type PaymentQuote,
   type Party,
 } from '@/features/party/data-access/party-api'
+import { useGetSolNgnRate } from '@/features/party/data-access/use-get-sol-ngn-rate'
 import { PartyUiSprayAnimation } from '@/features/party/ui/party-ui-spray-animation'
 import { executePartyPayment } from '@/features/party/util/execute-party-payment'
 import { retryPendingPayments, savePendingPayment } from '@/features/party/util/pending-payment'
@@ -51,9 +54,210 @@ function shortAddress(address: string) {
   return `${address.slice(0, 6)}...${address.slice(-6)}`
 }
 
+function partyCodeFromQr(data: string) {
+  const match = data.trim().match(/(?:^|\/)join\/([^/?#]+)/i)
+  const code = match?.[1]?.toUpperCase()
+  return code && /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{6}$/.test(code) ? code : null
+}
+
+function HomeContent({
+  connected,
+  connect,
+  onCreate,
+  onJoin,
+  party,
+  onShareParty,
+  onOpenParty,
+}: {
+  connected: boolean
+  connect: () => Promise<unknown>
+  onCreate: () => void
+  onJoin: () => void
+  party: Party | null
+  onShareParty: () => void
+  onOpenParty: () => void
+}) {
+  return (
+    <>
+      {!connected ? (
+        <View
+          style={{
+            alignItems: 'center',
+            backgroundColor: '#F1F6F2',
+            borderColor: '#E3ECE6',
+            borderRadius: 18,
+            borderWidth: 1,
+            flexDirection: 'row',
+            gap: 12,
+            padding: 14,
+          }}
+        >
+          <Ionicons color={SprayColors.green} name="wallet-outline" size={22} />
+          <View style={{ flex: 1, gap: 3 }}>
+            <Text style={{ color: C.ink, fontSize: 14, fontWeight: '800' }}>Connect your wallet</Text>
+            <Text style={{ color: C.mute, fontSize: 12 }}>Get started with your Spray account.</Text>
+          </View>
+          <WalletUiConnectButton connect={connect} size="sm">
+            Connect
+          </WalletUiConnectButton>
+        </View>
+      ) : null}
+      <View style={{ flexDirection: 'row', gap: 14 }}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={onCreate}
+          style={{
+            backgroundColor: SprayColors.dark,
+            borderRadius: 22,
+            flex: 1,
+            gap: 16,
+            justifyContent: 'space-between',
+            minHeight: 176,
+            overflow: 'hidden',
+            padding: 18,
+          }}
+        >
+          <View
+            pointerEvents="none"
+            style={{
+              backgroundColor: C.gold,
+              borderRadius: 90,
+              height: 180,
+              opacity: 0.16,
+              position: 'absolute',
+              right: -94,
+              top: -92,
+              width: 180,
+            }}
+          />
+          <Ionicons color={C.gold} name="sparkles-outline" size={28} />
+          <View style={{ gap: 5 }}>
+            <Text style={{ color: SprayColors.white, fontSize: 18, fontWeight: '900' }}>Host a party</Text>
+            <Text style={{ color: '#D6E8DD', fontSize: 12, lineHeight: 17 }}>Create a celebration</Text>
+          </View>
+          <Ionicons color="#D6E8DD" name="arrow-forward" size={18} />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          onPress={onJoin}
+          style={{
+            backgroundColor: SprayColors.white,
+            borderColor: '#E8EEE9',
+            borderRadius: 22,
+            borderWidth: 1,
+            flex: 1,
+            gap: 16,
+            justifyContent: 'space-between',
+            minHeight: 176,
+            overflow: 'hidden',
+            padding: 18,
+          }}
+        >
+          <View
+            pointerEvents="none"
+            style={{
+              backgroundColor: C.gold,
+              borderBottomLeftRadius: 30,
+              height: 94,
+              opacity: 0.62,
+              position: 'absolute',
+              right: -28,
+              top: -36,
+              transform: [{ rotate: '30deg' }],
+              width: 76,
+            }}
+          />
+          <Ionicons color={SprayColors.green} name="people-outline" size={28} />
+          <View style={{ gap: 5 }}>
+            <Text style={{ color: C.ink, fontSize: 18, fontWeight: '900' }}>Join a party</Text>
+            <Text style={{ color: C.mute, fontSize: 12, lineHeight: 17 }}>Enter a party code</Text>
+          </View>
+          <Ionicons color={SprayColors.green} name="arrow-forward" size={18} />
+        </Pressable>
+      </View>
+      {party ? (
+        <View
+          style={{
+            backgroundColor: SprayColors.white,
+            borderColor: '#E5ECE7',
+            borderRadius: 20,
+            borderWidth: 1,
+            gap: 16,
+            padding: 18,
+          }}
+        >
+          <View style={{ alignItems: 'center', flexDirection: 'row', gap: 12 }}>
+            <View
+              style={{
+                alignItems: 'center',
+                backgroundColor: '#E8F1EB',
+                borderRadius: 23,
+                height: 46,
+                justifyContent: 'center',
+                width: 46,
+              }}
+            >
+              <Ionicons color={SprayColors.green} name="people-outline" size={22} />
+            </View>
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={{ color: C.ink, fontSize: 17, fontWeight: '900' }}>Your party</Text>
+              <Text style={{ color: C.mute, fontSize: 12 }}>Party code</Text>
+            </View>
+            <Text style={{ color: C.green, fontSize: 18, fontWeight: '900', letterSpacing: 2 }}>{party.code}</Text>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={onShareParty}
+              style={{
+                alignItems: 'center',
+                borderColor: '#C9D8CE',
+                borderRadius: 13,
+                borderWidth: 1,
+                flex: 1,
+                flexDirection: 'row',
+                gap: 7,
+                justifyContent: 'center',
+                minHeight: 46,
+              }}
+            >
+              <Ionicons color={SprayColors.green} name="share-outline" size={18} />
+              <Text style={{ color: C.green, fontSize: 14, fontWeight: '800' }}>Share</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={onOpenParty}
+              style={{
+                alignItems: 'center',
+                backgroundColor: SprayColors.green,
+                borderRadius: 13,
+                flex: 1,
+                flexDirection: 'row',
+                gap: 7,
+                justifyContent: 'center',
+                minHeight: 46,
+              }}
+            >
+              <Text style={{ color: SprayColors.white, fontSize: 14, fontWeight: '800' }}>Open</Text>
+              <Ionicons color={SprayColors.white} name="arrow-forward" size={17} />
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+      <Text style={{ color: C.mute, fontSize: 11, paddingBottom: 4, textAlign: 'center' }}>
+        Market data by CoinGecko
+      </Text>
+    </>
+  )
+}
+
 export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCode?: string; joinOnly?: boolean }) {
   const wallet = useMobileWallet()
   const router = useRouter()
+  const insets = useSafeAreaInsets()
+  const [cameraPermission, requestCameraPermission] = useCameraPermissions()
+  const [isQrScannerOpen, setIsQrScannerOpen] = useState(false)
+  const qrScanHandled = useRef(false)
   const [watchingCode, setWatchingCode] = useState<string | null>(null)
   const { client, cluster, clusters } = useAppCluster()
   const devnetConfig = clusters.find((item) => item.id === 'solana:devnet')
@@ -133,6 +337,56 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     } finally {
       setIsCreating(false)
     }
+  }
+
+  async function handleShareCode(code: string) {
+    try {
+      await Share.share({ message: `Join my party on Spray. Code: ${code}` })
+    } catch (error: unknown) {
+      setFeedback({
+        message: error instanceof Error ? error.message : 'Could not share the party code.',
+        kind: 'error',
+      })
+    }
+  }
+
+  async function handleOpenQrScanner() {
+    setFeedback(null)
+    try {
+      const permission = cameraPermission?.granted ? cameraPermission : await requestCameraPermission()
+      if (!permission.granted) {
+        setFeedback({
+          message: permission.canAskAgain
+            ? 'Allow camera access to scan a party QR code.'
+            : 'Camera access is disabled. Enable it in your device settings to scan a party QR code.',
+          kind: 'error',
+        })
+        return
+      }
+
+      qrScanHandled.current = false
+      setIsQrScannerOpen(true)
+    } catch (error) {
+      setFeedback({
+        message: error instanceof Error ? error.message : 'Could not request camera permission.',
+        kind: 'error',
+      })
+    }
+  }
+
+  function handleQrScan({ data }: BarcodeScanningResult) {
+    if (qrScanHandled.current) return
+    qrScanHandled.current = true
+    setIsQrScannerOpen(false)
+
+    const code = partyCodeFromQr(data)
+    if (!code) {
+      setFeedback({ message: 'This QR code is not a valid Spray party invite.', kind: 'error' })
+      return
+    }
+
+    setPartyCode(code)
+    setFeedback({ message: 'Party code scanned. Enter your name to continue.', kind: 'success' })
   }
 
   async function handleJoinParty() {
@@ -264,6 +518,8 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   const locked = Boolean(pendingSignature) || paymentStatus === 'confirmed'
   const onDevnet = cluster.id === 'solana:devnet'
   const payerWallet = wallet.account?.address
+  const isHome = mode === null && !joinOnly
+  const solNgnRate = useGetSolNgnRate(isHome && Boolean(walletAddress))
 
   useEffect(() => {
     let active = true
@@ -331,33 +587,147 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     mode === 'create' ? 'Celebrant' : mode === 'join' ? (joinedParty ? 'Spray a gift' : 'Join party') : 'Spray'
 
   return (
-    <View style={{ backgroundColor: C.bg, flex: 1 }}>
-      <ScreenHeader
-        title={screenTitle}
-        subtitle={wallet.account ? shortAddress(wallet.account.address) : 'Celebrate together. Make it rain.'}
-        onBack={mode || joinOnly ? handleBack : undefined}
-        right={
+    <View style={{ backgroundColor: isHome ? SprayColors.dark : C.bg, flex: 1 }}>
+      {isHome ? (
+        <View
+          style={{
+            backgroundColor: SprayColors.dark,
+            overflow: 'hidden',
+            paddingHorizontal: 20,
+            paddingBottom: 48,
+            paddingTop: Math.max(16, insets.top + 10),
+          }}
+        >
           <View
+            pointerEvents="none"
             style={{
-              alignItems: 'center',
-              backgroundColor: '#1C704B',
-              borderRadius: 14,
-              paddingHorizontal: 10,
-              paddingVertical: 6,
+              backgroundColor: '#FFFFFF',
+              borderRadius: 120,
+              height: 240,
+              opacity: 0.045,
+              position: 'absolute',
+              right: -85,
+              top: -105,
+              width: 240,
             }}
-          >
-            <Text style={{ color: C.gold, fontSize: 11, fontWeight: '800' }}>DEVNET</Text>
+          />
+          <View
+            pointerEvents="none"
+            style={{
+              borderColor: '#FFFFFF',
+              borderRadius: 90,
+              borderWidth: 1,
+              height: 180,
+              opacity: 0.07,
+              position: 'absolute',
+              right: 68,
+              top: 76,
+              width: 180,
+            }}
+          />
+          <View style={{ alignItems: 'center', flexDirection: 'row', gap: 11 }}>
+            <Image
+              accessibilityLabel="Spray"
+              resizeMode="cover"
+              source={require('../../../assets/spray-icon.png')}
+              style={{ borderColor: '#FFFFFF', borderRadius: 14, borderWidth: 1, height: 46, width: 46 }}
+            />
+            <View style={{ flex: 1, gap: 3 }}>
+              <Text style={{ color: SprayColors.white, fontSize: 14, fontWeight: '800' }}>Spray wallet</Text>
+              <Text style={{ color: '#C4D9CD', fontSize: 12 }}>
+                {wallet.account ? shortAddress(wallet.account.address) : 'Connect a wallet'}
+              </Text>
+            </View>
+            <Text
+              style={{
+                backgroundColor: '#1C704B',
+                borderRadius: 20,
+                color: '#E9F4EC',
+                fontSize: 10,
+                fontWeight: '800',
+                letterSpacing: 0.8,
+                overflow: 'hidden',
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+              }}
+            >
+              DEVNET
+            </Text>
           </View>
-        }
-      />
+          <View style={{ marginTop: 24 }}>
+            {wallet.account ? (
+              <WalletFeatureBalance
+                account={wallet.account}
+                cluster={devnet}
+                rateNgnPerSol={solNgnRate.isError ? undefined : solNgnRate.data}
+                variant="header"
+              />
+            ) : (
+              <View style={{ gap: 5 }}>
+                <Text style={{ color: '#D6E8DD', fontSize: 14, fontWeight: '700' }}>Your balance</Text>
+                <Text style={{ color: SprayColors.white, fontSize: 20, fontWeight: '800' }}>
+                  Connect a wallet to view SOL
+                </Text>
+              </View>
+            )}
+          </View>
+        </View>
+      ) : (
+        <ScreenHeader
+          title={screenTitle}
+          subtitle={wallet.account ? shortAddress(wallet.account.address) : 'Celebrate together. Make it rain.'}
+          onBack={mode || joinOnly ? handleBack : undefined}
+          right={
+            <View
+              style={{
+                alignItems: 'center',
+                backgroundColor: '#1C704B',
+                borderRadius: 14,
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+              }}
+            >
+              <Text style={{ color: C.gold, fontSize: 11, fontWeight: '800' }}>DEVNET</Text>
+            </View>
+          }
+        />
+      )}
 
       <ScrollView
         keyboardShouldPersistTaps="handled"
-        style={{ flex: 1 }}
-        contentContainerStyle={{ gap: 18, paddingBottom: 40 }}
+        style={{ flex: 1, marginTop: isHome ? -28 : 0 }}
+        contentContainerStyle={{ flexGrow: isHome ? 1 : undefined, gap: 18, paddingBottom: isHome ? 0 : 28 }}
       >
-        <View style={{ gap: 16, paddingHorizontal: 18 }}>
-          {!wallet.account ? (
+        <View
+          style={
+            isHome
+              ? {
+                  backgroundColor: SprayColors.white,
+                  borderTopLeftRadius: 28,
+                  borderTopRightRadius: 28,
+                  flexGrow: 1,
+                  gap: 22,
+                  overflow: 'hidden',
+                  paddingHorizontal: 20,
+                  paddingBottom: 28,
+                  paddingTop: 26,
+                }
+              : { gap: 16, paddingHorizontal: 18 }
+          }
+        >
+          {isHome ? (
+            <HomeContent
+              connected={Boolean(wallet.account)}
+              connect={wallet.connect}
+              onCreate={() => setMode('create')}
+              onJoin={() => setMode('join')}
+              onOpenParty={() => setMode('create')}
+              onShareParty={() => {
+                if (party) void handleShareCode(party.code)
+              }}
+              party={party}
+            />
+          ) : !wallet.account ? (
             <Card>
               <Image
                 resizeMode="contain"
@@ -372,51 +742,6 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                 Connect Wallet
               </WalletUiConnectButton>
             </Card>
-          ) : !mode ? (
-            <>
-              <WalletFeatureBalance account={wallet.account} cluster={devnet} variant="hero" />
-              <View style={{ flexDirection: 'row', gap: 12 }}>
-                {[
-                  { icon: 'sparkles-outline' as const, label: 'Create party', action: () => setMode('create') },
-                  { icon: 'people-outline' as const, label: 'Join party', action: () => setMode('join') },
-                ].map((item) => (
-                  <Pressable
-                    accessibilityRole="button"
-                    key={item.label}
-                    onPress={item.action}
-                    style={{
-                      alignItems: 'flex-start',
-                      backgroundColor: SprayColors.white,
-                      borderRadius: 22,
-                      elevation: 3,
-                      flex: 1,
-                      gap: 18,
-                      minHeight: 150,
-                      padding: 18,
-                      shadowColor: SprayColors.dark,
-                      shadowOffset: { height: 4, width: 0 },
-                      shadowOpacity: 0.08,
-                      shadowRadius: 12,
-                    }}
-                  >
-                    <View
-                      style={{
-                        alignItems: 'center',
-                        backgroundColor: '#E8F1EB',
-                        borderRadius: 22,
-                        height: 44,
-                        justifyContent: 'center',
-                        width: 44,
-                      }}
-                    >
-                      <Ionicons color={C.green} name={item.icon} size={22} />
-                    </View>
-                    <Text style={{ color: C.ink, fontSize: 17, fontWeight: '800' }}>{item.label}</Text>
-                    <Ionicons color={C.green} name="arrow-forward" size={18} />
-                  </Pressable>
-                ))}
-              </View>
-            </>
           ) : mode === 'create' ? (
             party ? (
               <>
@@ -426,6 +751,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                   <Text selectable style={{ color: C.green, fontSize: 38, fontWeight: '900', letterSpacing: 7 }}>
                     {party.code}
                   </Text>
+                  <Btn label="Share code" onPress={() => void handleShareCode(party.code)} quiet />
                   <Text style={{ color: C.mute, fontSize: 13 }}>
                     Gifts go to {shortAddress(party.celebrant_wallet)}
                   </Text>
@@ -448,6 +774,22 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
           ) : !joinedParty ? (
             <Card>
               <Text style={{ color: C.ink, fontSize: 22, fontWeight: '800' }}>Join a party</Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => void handleOpenQrScanner()}
+                style={{
+                  alignItems: 'center',
+                  backgroundColor: '#E8F1EB',
+                  borderRadius: 16,
+                  flexDirection: 'row',
+                  gap: 8,
+                  justifyContent: 'center',
+                  minHeight: 48,
+                }}
+              >
+                <Ionicons color={C.green} name="scan-outline" size={20} />
+                <Text style={{ color: C.green, fontSize: 15, fontWeight: '800' }}>Scan QR</Text>
+              </Pressable>
               <Input
                 autoCapitalize="characters"
                 autoCorrect={false}
@@ -586,11 +928,13 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
               {feedback.message}
             </Text>
           ) : null}
-          <Text style={{ color: C.mute, fontSize: 11, textAlign: 'center' }}>
-            {(watchingCode && joinedParty?.code === watchingCode) || (mode === 'create' && party)
-              ? 'Solana devnet'
-              : 'Solana devnet · Market data by CoinGecko'}
-          </Text>
+          {!isHome ? (
+            <Text style={{ color: C.mute, fontSize: 11, textAlign: 'center' }}>
+              {(watchingCode && joinedParty?.code === watchingCode) || (mode === 'create' && party)
+                ? 'Solana devnet'
+                : 'Solana devnet · Market data by CoinGecko'}
+            </Text>
+          ) : null}
         </View>
       </ScrollView>
       {paymentStatus === 'confirmed' && paymentQuote && !sprayModalDismissed ? (
@@ -600,6 +944,64 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
           onDone={() => setSprayModalDismissed(true)}
           onSprayAgain={sprayAgain}
         />
+      ) : null}
+      {isQrScannerOpen ? (
+        <Modal animationType="slide" onRequestClose={() => setIsQrScannerOpen(false)} statusBarTranslucent visible>
+          <View style={{ backgroundColor: '#000000', flex: 1 }}>
+            <CameraView
+              barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+              onBarcodeScanned={handleQrScan}
+              style={{ flex: 1 }}
+            />
+            <View
+              pointerEvents="box-none"
+              style={{
+                bottom: 0,
+                justifyContent: 'space-between',
+                left: 0,
+                paddingBottom: 36,
+                paddingHorizontal: 24,
+                paddingTop: Math.max(insets.top, 24),
+                position: 'absolute',
+                right: 0,
+                top: 0,
+              }}
+            >
+              <Pressable
+                accessibilityLabel="Close QR scanner"
+                accessibilityRole="button"
+                onPress={() => setIsQrScannerOpen(false)}
+                style={{
+                  alignItems: 'center',
+                  alignSelf: 'flex-end',
+                  backgroundColor: 'rgba(0, 0, 0, 0.5)',
+                  borderRadius: 22,
+                  height: 44,
+                  justifyContent: 'center',
+                  width: 44,
+                }}
+              >
+                <Ionicons color={SprayColors.white} name="close" size={26} />
+              </Pressable>
+              <View style={{ alignItems: 'center', gap: 16 }}>
+                <View
+                  pointerEvents="none"
+                  style={{
+                    borderColor: SprayColors.white,
+                    borderRadius: 24,
+                    borderWidth: 3,
+                    height: 250,
+                    width: 250,
+                  }}
+                />
+                <Text style={{ color: SprayColors.white, fontSize: 15, fontWeight: '700', textAlign: 'center' }}>
+                  Align the party QR code within the frame
+                </Text>
+              </View>
+              <View />
+            </View>
+          </View>
+        </Modal>
       ) : null}
     </View>
   )

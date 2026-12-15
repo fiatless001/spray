@@ -100,6 +100,14 @@ class PartyApiTests(unittest.TestCase):
         with patch("main.COINGECKO_API_KEY", "test-key"):
             self.assertEqual(main.coingecko_headers(), {"x-cg-pro-api-key": "test-key"})
 
+    def test_sol_ngn_rate_returns_the_current_coingecko_rate(self) -> None:
+        with TestClient(app) as client:
+            with patch("main.get_sol_ngn_rate", new_callable=AsyncMock, return_value=Decimal("1234.56")):
+                response = client.get("/api/coins/sol-ngn-rate")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"rate_ngn_per_sol": "1234.56"})
+
     def test_quote_uses_ngn_rate_and_rounds_up_to_lamports(self) -> None:
         celebrant_wallet = encode_base58(bytes(range(1, 33)))
         payer_wallet = encode_base58(bytes(range(33, 65)))
