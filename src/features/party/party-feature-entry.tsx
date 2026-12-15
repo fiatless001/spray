@@ -34,6 +34,7 @@ import {
   getParty,
   getPartyLeaderboard,
   joinParty,
+  MINIMUM_SPRAY_AMOUNT_NGN,
   type JoinedParty,
   type PaymentQuote,
   type Party,
@@ -54,6 +55,8 @@ const C = {
   green: SprayColors.green,
   gold: SprayColors.gold,
 }
+
+const SPRAY_FEE_BUFFER_LAMPORTS = 10_000_000n
 
 function Btn({
   label,
@@ -389,7 +392,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   useEffect(() => {
     let active = true
 
-    if (!walletAddress || joinOnly) return
+    if (!walletAddress) return
 
     void getLatestParty(walletAddress)
       .then((latestParty) => {
@@ -408,12 +411,13 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     return () => {
       active = false
     }
-  }, [joinOnly, walletAddress])
+  }, [walletAddress])
 
   const party = walletAddress && hostedPartyState?.walletAddress === walletAddress ? hostedPartyState.party : null
   const guestParty = walletAddress && savedJoinedParty?.walletAddress === walletAddress ? savedJoinedParty.party : null
   const guestPartyCode = guestParty?.code
   const isPartyLoading = Boolean(walletAddress && !joinOnly && hostedPartyState?.walletAddress !== walletAddress)
+  const isJoiningOwnParty = party?.code === partyCode.trim().toUpperCase()
   const joinUrl = useMemo(() => (party ? Linking.createURL(`/join/${party.code}`) : ''), [party])
 
   async function handleCreateParty() {
@@ -547,6 +551,10 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     const normalizedCode = partyCode.trim().toUpperCase()
     const normalizedName = displayName.trim()
     const joiningWalletAddress = wallet.account?.address
+    if (party?.code === normalizedCode) {
+      setFeedback({ message: "You're the host of this party", kind: 'error' })
+      return
+    }
     if (!joiningWalletAddress) {
       setFeedback({ message: 'Connect a wallet before joining a party.', kind: 'error' })
       return
@@ -820,14 +828,19 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
   const solNgnRate = useGetSolNgnRate((isHome && Boolean(walletAddress)) || Boolean(joinedParty))
   const guestBalance = useGetBalance(joinedParty ? walletAddress : undefined, devnet)
   const rateForBalance = solNgnRate.isError ? undefined : solNgnRate.data
-  const balanceValueNgn =
-    guestBalance.data?.value !== undefined &&
-    rateForBalance !== undefined &&
-    Number.isFinite(rateForBalance) &&
-    rateForBalance > 0
-      ? (Number(guestBalance.data.value) / Number(LAMPORTS_PER_SOL)) * rateForBalance
-      : undefined
-  const isUnderfunded = balanceValueNgn !== undefined && Number.isFinite(balanceValueNgn) && balanceValueNgn < 500
+  const minimumSprayLamportsValue =
+    rateForBalance !== undefined && Number.isFinite(rateForBalance) && rateForBalance > 0
+      ? Math.ceil((MINIMUM_SPRAY_AMOUNT_NGN / rateForBalance) * Number(LAMPORTS_PER_SOL))
+      : Number.NaN
+  const minimumSprayLamports = Number.isSafeInteger(minimumSprayLamportsValue)
+    ? BigInt(minimumSprayLamportsValue) + SPRAY_FEE_BUFFER_LAMPORTS
+    : undefined
+  const balanceLamports = guestBalance.data?.value
+  const hasFundingData = balanceLamports !== undefined && minimumSprayLamports !== undefined
+  const canSpray =
+    balanceLamports !== undefined && minimumSprayLamports !== undefined && balanceLamports >= minimumSprayLamports
+  const isUnderfunded = hasFundingData && !canSpray
+  const isFundingCheckError = !hasFundingData && (guestBalance.isError || solNgnRate.isError)
   const activeParty = party ?? guestParty
   const partyRole = party ? 'Hosting' : guestParty ? 'Joined' : null
   const quoteAmount = Number(amountNaira)
@@ -836,9 +849,10 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
     payerWallet &&
     onDevnet &&
     !locked &&
+    canSpray &&
     /^\d+$/.test(amountNaira) &&
     Number.isSafeInteger(quoteAmount) &&
-    quoteAmount >= 500,
+    quoteAmount >= MINIMUM_SPRAY_AMOUNT_NGN,
   )
 
   useEffect(() => {
@@ -1229,40 +1243,50 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                 value={displayName}
               />
               <Btn
-                disabled={isJoining}
+                disabled={isJoining || isJoiningOwnParty}
                 label={isJoining ? 'Joining…' : 'Join party'}
                 onPress={() => void handleJoinParty()}
               />
+              {isJoiningOwnParty ? (
+                <Text style={{ color: '#A12A25', fontSize: 13, textAlign: 'center' }}>
+                  {"You're the host of this party"}
+                </Text>
+              ) : null}
             </Card>
           ) : (
             <>
-              {isUnderfunded ? (
+              {!locked && !canSpray ? (
                 <Card style={{ alignItems: 'center', backgroundColor: '#FFF8E5', borderColor: '#F0D88F' }}>
                   <Text style={{ color: C.ink, fontSize: 15, fontWeight: '800', textAlign: 'center' }}>
-                    Fund your wallet to spray
+                    {isFundingCheckError
+                      ? 'Unable to check your wallet balance'
+                      : isUnderfunded
+                        ? 'Fund your wallet to spray'
+                        : 'Checking your wallet balance...'}
                   </Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => void copyWalletAddress()}
-                    style={{
-                      alignItems: 'center',
-                      backgroundColor: SprayColors.white,
-                      borderColor: '#E5D69E',
-                      borderRadius: 14,
-                      borderWidth: 1,
-                      flexDirection: 'row',
-                      gap: 8,
-                      justifyContent: 'center',
-                      minHeight: 44,
-                      paddingHorizontal: 16,
-                    }}
-                  >
-                    <Ionicons color={C.green} name="copy-outline" size={17} />
-                    <Text style={{ color: C.green, fontSize: 13, fontWeight: '800' }}>Copy address</Text>
-                  </Pressable>
-                  {isAddressCopied ? (
-                    <Text style={{ color: C.green, fontSize: 12, fontWeight: '700' }}>Copied</Text>
+                  {isUnderfunded ? (
+                    <Text style={{ color: C.mute, fontSize: 13, lineHeight: 19, textAlign: 'center' }}>
+                      Your wallet needs enough SOL to send at least ₦{MINIMUM_SPRAY_AMOUNT_NGN.toLocaleString('en-NG')}{' '}
+                      plus network fees.
+                    </Text>
+                  ) : isFundingCheckError ? (
+                    <Text style={{ color: '#A12A25', fontSize: 13, textAlign: 'center' }}>
+                      {guestBalance.isError ? 'Could not load your SOL balance.' : 'Could not load the SOL/NGN rate.'}
+                    </Text>
                   ) : null}
+                  <PrimaryButton
+                    icon="copy-outline"
+                    label={isAddressCopied ? 'Copied' : 'Copy wallet address'}
+                    onPress={() => void copyWalletAddress()}
+                    variant="soft"
+                  />
+                  <PrimaryButton
+                    disabled={guestBalance.isFetching || solNgnRate.isFetching}
+                    icon="refresh-outline"
+                    label={guestBalance.isFetching || solNgnRate.isFetching ? 'Refreshing...' : 'Refresh balance'}
+                    onPress={() => void Promise.all([guestBalance.refetch(), solNgnRate.refetch()])}
+                    variant="soft"
+                  />
                 </Card>
               ) : null}
               <Card>
@@ -1290,7 +1314,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                 {guestRankError ? (
                   <Text style={{ color: '#A12A25', fontSize: 12, textAlign: 'center' }}>{guestRankError}</Text>
                 ) : null}
-                {!locked ? (
+                {!locked && canSpray ? (
                   <>
                     <Text style={{ color: C.mute, fontSize: 13, fontWeight: '700', textAlign: 'center' }}>
                       Choose or enter an amount
@@ -1325,16 +1349,18 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                     </View>
                     <Text
                       style={{
-                        color: amountNaira && Number(amountNaira) < 500 ? '#A12A25' : C.mute,
+                        color: amountNaira && Number(amountNaira) < MINIMUM_SPRAY_AMOUNT_NGN ? '#A12A25' : C.mute,
                         fontSize: 12,
                         textAlign: 'center',
                       }}
                     >
-                      Minimum spray is ₦500.
+                      Minimum spray is ₦{MINIMUM_SPRAY_AMOUNT_NGN.toLocaleString('en-NG')}.
                     </Text>
                   </>
                 ) : null}
               </Card>
+
+              <PartyUiPartyScreen key={joinedParty.code} code={joinedParty.code} />
 
               {paymentQuote ? (
                 <Card>
@@ -1349,7 +1375,7 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
                   {!locked ? (
                     <PrimaryButton
                       disabled={
-                        isUnderfunded ||
+                        !canSpray ||
                         isSendingPayment ||
                         !onDevnet ||
                         paymentQuote.payer_wallet !== wallet.account.address

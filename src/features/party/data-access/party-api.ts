@@ -60,6 +60,8 @@ export interface WalletActivity {
   signature: string | null
 }
 
+export const MINIMUM_SPRAY_AMOUNT_NGN = 500
+
 const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://10.0.2.2:8000'
 
 async function readResponse<T>(response: Response): Promise<T> {

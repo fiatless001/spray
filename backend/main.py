@@ -21,6 +21,7 @@ PARTY_CODE_LENGTH = 6
 SOLANA_ADDRESS_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 SOLANA_DEVNET_RPC_URL = "https://api.devnet.solana.com"
 LAMPORTS_PER_SOL = Decimal(1_000_000_000)
+MINIMUM_SPRAY_AMOUNT_NGN = 500
 MAX_SQLITE_INTEGER = 2**63 - 1
 QUOTE_LIFETIME = timedelta(minutes=5)
 
@@ -143,7 +144,7 @@ class EndPartyRequest(BaseModel):
 class CreatePaymentQuoteRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=40)
     payer_wallet: str = Field(min_length=32, max_length=44)
-    amount_ngn: int = Field(ge=500, le=9_007_199_254_740_991)
+    amount_ngn: int = Field(ge=MINIMUM_SPRAY_AMOUNT_NGN, le=9_007_199_254_740_991)
 
 
 class ConfirmPaymentRequest(BaseModel):
@@ -691,6 +692,8 @@ async def join_party(code: str, request: JoinPartyRequest) -> dict[str, str | No
             raise HTTPException(status_code=404, detail="Party not found")
         if party["ended_at"] is not None:
             raise HTTPException(status_code=410, detail="This party has ended")
+        if request.wallet_address == party["celebrant_wallet"]:
+            raise HTTPException(status_code=403, detail="You're the host of this party")
 
         connection.execute(
             "INSERT INTO guests (party_code, display_name, joined_at, wallet_address) VALUES (?, ?, ?, ?)",

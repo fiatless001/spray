@@ -422,6 +422,21 @@ class PartyApiTests(unittest.TestCase):
             )
         self.assertEqual(joined.status_code, 422)
 
+    def test_host_cannot_join_own_party(self) -> None:
+        host_wallet = encode_base58(bytes(range(1, 33)))
+        with TestClient(app) as client:
+            party = client.post(
+                "/api/parties",
+                json={"celebrant_wallet": host_wallet},
+            ).json()
+            joined = client.post(
+                f"/api/parties/{party['code']}/guests",
+                json={"display_name": "Host", "wallet_address": host_wallet},
+            )
+
+        self.assertEqual(joined.status_code, 403)
+        self.assertEqual(joined.json()["detail"], "You're the host of this party")
+
     def test_ended_party_cannot_be_joined_or_quoted_and_is_not_latest(self) -> None:
         celebrant_wallet = encode_base58(bytes(range(1, 33)))
         payer_wallet = encode_base58(bytes(range(33, 65)))
