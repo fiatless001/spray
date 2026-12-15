@@ -4,68 +4,29 @@ import { useCallback, useRef, useState } from 'react'
 import { Animated, Modal, Pressable, Text, Vibration, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
+import { PartyUiSprayNote } from '@/features/party/ui/party-ui-spray-note'
+
 const BACKGROUND = '#0A3D27'
-const NOTE_COLORS = ['#F3C65D', '#67D4B5', '#FF9B72', '#A9A2F5']
 const NOTE_COUNT = 20
 
 interface FlyingNote {
   key: string
-  id: number
   progress: Animated.Value
   drift: Animated.Value
   rotation: Animated.Value
   driftAmount: number
   rotationDegrees: number
+  sizeScale: number
+  duration: number
   startX: number
   startY: number
   direction: 'up' | 'down'
-  color: string
+  variant: number
   delay: number
 }
 
 function naira(value: number) {
   return `₦${value.toLocaleString('en-NG', { maximumFractionDigits: 2 })}`
-}
-
-function SprayNote({ color, id, valueNgn }: { color: string; id: number; valueNgn: number }) {
-  return (
-    <View
-      style={{
-        backgroundColor: color,
-        borderColor: '#FFF5D5',
-        borderRadius: 12,
-        borderWidth: 2,
-        height: 72,
-        justifyContent: 'space-between',
-        padding: 8,
-        width: 140,
-      }}
-    >
-      <View style={{ alignItems: 'center', flexDirection: 'row', gap: 7 }}>
-        <View
-          style={{
-            alignItems: 'center',
-            borderColor: '#183B35',
-            borderRadius: 16,
-            borderWidth: 2,
-            height: 29,
-            justifyContent: 'center',
-            width: 29,
-          }}
-        >
-          <Text style={{ color: '#183B35', fontSize: 16, fontWeight: '900' }}>S</Text>
-        </View>
-        <View style={{ flex: 1 }}>
-          <Text style={{ color: '#183B35', fontSize: 12, fontWeight: '900', letterSpacing: 1 }}>SPRAY</Text>
-          <Text style={{ color: '#183B35', fontSize: 7, fontWeight: '700', letterSpacing: 0.8 }}>PARTY NOTE</Text>
-        </View>
-        <Text style={{ color: '#183B35', fontSize: 10, fontWeight: '800' }}>{String(id % 100).padStart(2, '0')}</Text>
-      </View>
-      <Text style={{ color: '#183B35', fontSize: 10, fontWeight: '900' }}>
-        ₦{valueNgn.toLocaleString('en-NG', { maximumFractionDigits: 2 })}
-      </Text>
-    </View>
-  )
 }
 
 export function PartyUiSprayAnimation({
@@ -108,18 +69,19 @@ export function PartyUiSprayAnimation({
         const isSingle = sound === 'single'
         return {
           key: `${Date.now()}-${Math.random()}-${index}`,
-          id,
           progress: new Animated.Value(0),
           drift: new Animated.Value(0),
           rotation: new Animated.Value(0),
           driftAmount: isSingle ? (Math.random() - 0.5) * 110 : (Math.random() - 0.5) * 100,
           rotationDegrees: (Math.random() < 0.5 ? -1 : 1) * (isSingle ? 1080 : 360 + Math.random() * 360),
+          sizeScale: 0.72 + Math.random() * 0.48,
+          duration: 1100 + Math.random() * 800,
           startX: isSingle
-            ? Math.max(0, (width - 140) / 2 + (Math.random() - 0.5) * 50)
-            : Math.random() * Math.max(0, width - 140),
-          startY: isSingle ? height - 110 : -90,
+            ? Math.max(0, (width - 180) / 2 + (Math.random() - 0.5) * 50)
+            : Math.random() * Math.max(0, width - 180),
+          startY: isSingle ? height - 130 : -110,
           direction: isSingle ? ('up' as const) : ('down' as const),
-          color: NOTE_COLORS[id % NOTE_COLORS.length],
+          variant: id % 3,
           delay: isSingle ? 0 : index * 75,
         }
       })
@@ -134,17 +96,17 @@ export function PartyUiSprayAnimation({
           Animated.parallel([
             Animated.timing(note.progress, {
               toValue: 1,
-              duration: 1400,
+              duration: note.duration,
               useNativeDriver: true,
             }),
             Animated.timing(note.drift, {
               toValue: note.driftAmount,
-              duration: 1400,
+              duration: note.duration,
               useNativeDriver: true,
             }),
             Animated.timing(note.rotation, {
               toValue: 1,
-              duration: 1400,
+              duration: note.duration,
               useNativeDriver: true,
             }),
           ]),
@@ -179,7 +141,10 @@ export function PartyUiSprayAnimation({
             inputRange: [0, 0.08, 0.88, 1],
             outputRange: [0, 1, 1, 0],
           })
-          const scale = note.progress.interpolate({ inputRange: [0, 0.12, 1], outputRange: [0.65, 1, 0.8] })
+          const scale = note.progress.interpolate({
+            inputRange: [0, 0.12, 1],
+            outputRange: [note.sizeScale * 0.65, note.sizeScale, note.sizeScale * 0.8],
+          })
           const rotate = note.rotation.interpolate({
             inputRange: [0, 1],
             outputRange: ['0deg', `${note.rotationDegrees}deg`],
@@ -194,15 +159,16 @@ export function PartyUiSprayAnimation({
                 opacity,
                 position: 'absolute',
                 top: note.startY,
+                zIndex: 1,
                 transform: [{ translateX: note.drift }, { translateY }, { rotate }, { scale }],
               }}
             >
-              <SprayNote color={note.color} id={note.id} valueNgn={amountNgn / NOTE_COUNT} />
+              <PartyUiSprayNote valueNgn={amountNgn / NOTE_COUNT} variant={note.variant} />
             </Animated.View>
           )
         })}
 
-        <View pointerEvents="none" style={{ alignItems: 'center', gap: 10 }}>
+        <View pointerEvents="none" style={{ alignItems: 'center', gap: 10, zIndex: 2 }}>
           <Text style={{ color: '#D6E8DD', fontSize: 13, fontWeight: '800', letterSpacing: 1.5 }}>YOUR SPRAY</Text>
           <Text style={{ color: '#FFFFFF', fontSize: 30, fontWeight: '900', textAlign: 'center' }}>
             {naira(amountSprayed)} sprayed of {naira(amountNgn)}
@@ -225,12 +191,12 @@ export function PartyUiSprayAnimation({
           }}
           style={{ alignItems: 'center', flex: 1, justifyContent: 'center' }}
         >
-          {!finished ? (
+          {!finished && flyingNotes.length === 0 ? (
             <Text style={{ color: '#D6E8DD', fontSize: 14, textAlign: 'center' }}>Swipe up to throw a note</Text>
           ) : null}
         </View>
 
-        <View style={{ alignItems: 'center', gap: 14 }}>
+        <View style={{ alignItems: 'center', gap: 14, zIndex: 2 }}>
           {!finished ? (
             <Pressable
               accessibilityLabel={`Spray all remaining ${NOTE_COUNT - notesThrown} notes. This is visual only.`}

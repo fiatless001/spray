@@ -6,8 +6,8 @@ import { Animated, Easing, Modal, Text, Vibration, View, useWindowDimensions } f
 
 import { getGifts, type Gift } from '@/features/party/data-access/party-api'
 import { Card, ListRow, SprayColors } from '@/features/shell/ui/shell-ui-components'
+import { PartyUiSprayNote } from '@/features/party/ui/party-ui-spray-note'
 
-const NOTE_COLORS = ['#F3C65D', '#67D4B5', '#FF9B72', '#A9A2F5']
 const NOTE_COUNT = 24
 const POLL_MS = 3000
 
@@ -31,42 +31,50 @@ function leaderboard(gifts: Gift[]) {
   return [...totals.values()].sort((a, b) => b.total - a.total)
 }
 
-function RainNote({ height, index, width }: { height: number; index: number; width: number }) {
+function RainNote({
+  height,
+  index,
+  valueNgn,
+  width,
+}: {
+  height: number
+  index: number
+  valueNgn: number
+  width: number
+}) {
   const [fall] = useState(() => new Animated.Value(0))
+  const [variation] = useState(() => ({
+    duration: 1500 + Math.random() * 1300,
+    rotation: (Math.random() < 0.5 ? -1 : 1) * (160 + Math.random() * 300),
+    scale: 0.72 + Math.random() * 0.48,
+    left: Math.random() * Math.max(0, width - 180),
+  }))
 
   useEffect(() => {
     const animation = Animated.timing(fall, {
       toValue: 1,
       delay: (index % 12) * 160,
-      duration: 1700 + (index % 5) * 220,
+      duration: variation.duration,
       easing: Easing.linear,
       useNativeDriver: true,
     })
     animation.start()
     return () => animation.stop()
-  }, [fall, index])
+  }, [fall, index, variation.duration])
 
-  const translateY = fall.interpolate({ inputRange: [0, 1], outputRange: [-60, height + 80] })
-  const rotate = fall.interpolate({ inputRange: [0, 1], outputRange: ['0deg', index % 2 ? '220deg' : '-220deg'] })
+  const translateY = fall.interpolate({ inputRange: [0, 1], outputRange: [-110, height + 120] })
+  const rotate = fall.interpolate({ inputRange: [0, 1], outputRange: ['0deg', `${variation.rotation}deg`] })
 
   return (
     <Animated.View
       style={{
-        alignItems: 'center',
-        backgroundColor: NOTE_COLORS[index % NOTE_COLORS.length],
-        borderColor: '#FFF5D5',
-        borderRadius: 6,
-        borderWidth: 2,
-        height: 32,
-        justifyContent: 'center',
-        left: ((index * 37) % 100) * Math.max(0, width - 58) * 0.01,
+        left: variation.left,
         position: 'absolute',
         top: 0,
-        transform: [{ translateY }, { rotate }],
-        width: 58,
+        transform: [{ translateY }, { rotate }, { scale: variation.scale }],
       }}
     >
-      <Text style={{ color: '#183B35', fontSize: 9, fontWeight: '900' }}>SPRAY</Text>
+      <PartyUiSprayNote valueNgn={valueNgn} variant={index % 3} />
     </Animated.View>
   )
 }
@@ -77,6 +85,7 @@ export function PartyUiPartyScreen({ code }: { code: string }) {
   const [gifts, setGifts] = useState<Gift[]>([])
   const [headline, setHeadline] = useState('Waiting for the first spray...')
   const [burst, setBurst] = useState(0)
+  const [rainAmountNgn, setRainAmountNgn] = useState(0)
   const [offline, setOffline] = useState(false)
   const seen = useRef<Set<string> | null>(null)
   const leader = useRef<string | null>(null)
@@ -109,6 +118,7 @@ export function PartyUiPartyScreen({ code }: { code: string }) {
           leader.current = top.name
 
           const newest = fresh[fresh.length - 1]
+          setRainAmountNgn(newest.amount_ngn)
           setHeadline(
             newLeader
               ? `New Odogwu in the building: ${top.name}!`
@@ -206,7 +216,13 @@ export function PartyUiPartyScreen({ code }: { code: string }) {
         <View pointerEvents="none" style={{ flex: 1 }}>
           {burst > 0
             ? Array.from({ length: NOTE_COUNT }, (_, index) => (
-                <RainNote height={height} index={index} key={`${burst}-${index}`} width={width} />
+                <RainNote
+                  height={height}
+                  index={index}
+                  key={`${burst}-${index}`}
+                  valueNgn={rainAmountNgn}
+                  width={width}
+                />
               ))
             : null}
         </View>

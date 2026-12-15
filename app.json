@@ -2,9 +2,8 @@
   "expo": {
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#145C3A",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+        "backgroundColor": "#0A3D27",
+        "foregroundImage": "./assets/spray-icon.png"
       },
       "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
       "package": "com.anonymous.long_tail_alerts",
@@ -14,9 +13,9 @@
       "reactCompiler": true,
       "typedRoutes": true
     },
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/spray-icon.png",
     "ios": {
-      "icon": "./assets/images/icon.png"
+      "icon": "./assets/spray-icon.png"
     },
     "name": "Spray",
     "orientation": "portrait",
@@ -47,11 +46,9 @@
       [
         "expo-splash-screen",
         {
-          "android": {
-            "image": "./assets/images/splash-icon.png",
-            "imageWidth": 76
-          },
-          "backgroundColor": "#145C3A"
+          "image": "./assets/spray-logo.png",
+          "imageWidth": 220,
+          "backgroundColor": "#0A3D27"
         }
       ],
       "expo-status-bar",

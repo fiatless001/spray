@@ -3,7 +3,7 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import * as Linking from 'expo-linking'
 import { useRouter } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
-import { Pressable, ScrollView, Text, View } from 'react-native'
+import { Image, Pressable, ScrollView, Text, View } from 'react-native'
 
 import { useAppCluster } from '@/features/cluster/data-access/cluster-provider'
 import { PartyUiPartyScreen } from '@/features/party/ui/party-ui-party-screen'
@@ -359,6 +359,11 @@ export function PartyFeatureEntry({ initialCode, joinOnly = false }: { initialCo
         <View style={{ gap: 16, paddingHorizontal: 18 }}>
           {!wallet.account ? (
             <Card>
+              <Image
+                resizeMode="contain"
+                source={require('../../../assets/spray-logo.png')}
+                style={{ alignSelf: 'center', borderRadius: 18, height: 210, width: 210 }}
+              />
               <Text style={{ color: C.ink, fontSize: 22, fontWeight: '800' }}>Welcome to Spray</Text>
               <Text style={{ color: C.mute, fontSize: 14, lineHeight: 20 }}>
                 Connect your wallet to create a party or join the celebration.
