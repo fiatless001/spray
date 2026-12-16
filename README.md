@@ -9,10 +9,17 @@ It works in any currency. A guest picks their own currency (naira, US dollars an
 - Demo video: https://drive.google.com/drive/folders/1YXMKNCWDmfaGcsJZhOnSW-zBezYzO0JA?usp=sharing
 - Download the Android APK: https://github.com/fiatless001/spray/releases/download/v1.0.0/app-release.apk
 - Live backend: https://spray-kxxs.onrender.com
+  
+- - Note: the backend runs on a free Render plan. If the first request is slow, wait about a minute while it wakes up.
 
 ## Screenshots
 
-Add your screenshots here (home, host party, join party, spray, leaderboard, TV view, activity).
+<img width="410" height="880" alt="6-gift-book" src="https://github.com/user-attachments/assets/9eab87f7-7672-4d0c-be0f-abd914fe6fb9" />
+<img width="410" height="880" alt="5-spray-done" src="https://github.com/user-attachments/assets/7c8c7f61-d38f-4620-95cd-3f6f2b4f9f3b" />
+<img width="410" height="880" alt="4-spray-animation" src="https://github.com/user-attachments/assets/1e899359-66b0-4ba5-bb16-04d379f0251e" />
+<img width="410" height="880" alt="3-join-party" src="https://github.com/user-attachments/assets/b06b8385-9800-402a-be93-59c23cfae93d" />
+<img width="560" height="980" alt="2-party-code-qr" src="https://github.com/user-attachments/assets/ade23587-6ff9-4cd3-bd33-77de8e432260" />
+<img width="560" height="980" alt="1-create-party" src="https://github.com/user-attachments/assets/1a46c3e4-86f5-4790-be08-7f04b2a96982" />
 
 ## What you can do
 
